@@ -18,10 +18,11 @@ import '../navbar/bottomNavbar.dart';
 import '../navbar/downloads.dart';
 import 'auto_slider.dart';
 import 'coming_soon.dart';
+import 'upcoming_page.dart';
+import '../reels/reels_page.dart';
 import '../../widgets/home_slider_section.dart';
 import '../search_pages/searchPage.dart';
 import 'top_10_list.dart';
-import '../premium/goPremium.dart';
 import '../profile/profilePage.dart';
 import '../../view_model/home_controller/home_controller.dart';
 import '../../view_model/auth_controller/auth_controller.dart';
@@ -245,8 +246,8 @@ class _MainHomePageState extends State<MainHomePage> {
                                     notificationService,
                                     isWeb,
                                   ),
-                                  const SearchPage(),
-                                  const GoPremiumPage(),
+                                  const UpcomingPage(),
+                                  const ReelsPage(),
                                   const DownloadsPage(),
 
                                   /// ✅ ONLY PROFILE HERE
@@ -271,27 +272,24 @@ class _MainHomePageState extends State<MainHomePage> {
                                   controller.selectedIndex.value;
                               bool isLoggedIn = authController.isLoggedIn.value;
 
-                              if (selectedIndex != 2) {
-                                return Positioned(
-                                  left: 0,
-                                  right: 0,
-                                  bottom: 0,
-                                  child: CustomBottomNavbar(
-                                    selectedIndex: selectedIndex,
-                                    onItemTapped: (index) {
-                                      /// 🔥 LOGIN GUARD
-                                      if (index == 4 && !isLoggedIn) {
-                                        Get.toNamed(AppRoutes.signIn);
-                                        return;
-                                      }
+                              return Positioned(
+                                left: 0,
+                                right: 0,
+                                bottom: 0,
+                                child: CustomBottomNavbar(
+                                  selectedIndex: selectedIndex,
+                                  onItemTapped: (index) {
+                                    /// 🔥 LOGIN GUARD
+                                    if (index == 4 && !isLoggedIn) {
+                                      Get.toNamed(AppRoutes.signIn);
+                                      return;
+                                    }
 
-                                      controller.onItemTapped(index);
-                                    },
-                                    isLoggedIn: isLoggedIn,
-                                  ),
-                                );
-                              }
-                              return const SizedBox.shrink();
+                                    controller.onItemTapped(index);
+                                  },
+                                  isLoggedIn: isLoggedIn,
+                                ),
+                              );
                             }),
                         ],
                       ),
@@ -336,11 +334,9 @@ class _MainHomePageState extends State<MainHomePage> {
             ),
           ),
           const Spacer(),
-          _webSearchIcon(controller),
+          _headerSearchIcon(),
           const SizedBox(width: 15),
           _notificationIcon(notificationService),
-          const SizedBox(width: 20),
-          _premiumButton(premiumController),
           const SizedBox(width: 20),
           Obx(() {
             bool isLoggedIn = authController.isLoggedIn.value;
@@ -363,18 +359,15 @@ class _MainHomePageState extends State<MainHomePage> {
     );
   }
 
-  Widget _webSearchIcon(HomeController controller) {
-    return Obx(() {
-      bool isSelected = controller.selectedIndex.value == 1;
-      return IconButton(
-        onPressed: () => controller.selectedIndex.value = 1,
-        icon: Icon(
-          Icons.search,
-          color: isSelected ? AppColors.buttonColor : Colors.white,
-          size: 28,
-        ),
-      );
-    });
+  Widget _headerSearchIcon() {
+    return IconButton(
+      onPressed: () => Get.to(() => const SearchPage()),
+      icon: const Icon(
+        Icons.search,
+        color: Colors.white,
+        size: 28,
+      ),
+    );
   }
 
   /// 🔹 NOTIFICATION ICON
@@ -422,24 +415,6 @@ class _MainHomePageState extends State<MainHomePage> {
     });
   }
 
-  /// 🔹 PREMIUM BUTTON
-  Widget _premiumButton(PremiumController premiumController) {
-    return Obx(() {
-      final bool hasActive = premiumController.hasActiveSubscription;
-      return ElevatedButton(
-        onPressed: () => Get.toNamed(AppRoutes.goPremium),
-        style: ElevatedButton.styleFrom(
-          backgroundColor: hasActive ? Colors.green : AppColors.buttonColor,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        ),
-        child: Text(
-          hasActive ? "Premium Active" : "Subscribe Now",
-          style: const TextStyle(color: Colors.white, fontSize: 14),
-        ),
-      );
-    });
-  }
-
   /// 🔹 HOME CONTENT
   Widget _buildHomeContent(
     BuildContext context,
@@ -472,9 +447,9 @@ class _MainHomePageState extends State<MainHomePage> {
                 ),
                 Row(
                   children: [
-                    _notificationIcon(notificationService),
+                    _headerSearchIcon(),
                     const SizedBox(width: 8),
-                    _premiumButton(premiumController),
+                    _notificationIcon(notificationService),
                   ],
                 ),
               ],

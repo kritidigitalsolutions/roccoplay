@@ -68,13 +68,41 @@ class ContentController extends GetxController {
       }
 
       // Precompute coming soon
-      comingSoonContent.assignAll(
-          content.where((c) => c.isComingSoon == true).toList());
+      updateComingSoonContent();
     } catch (e) {
       // Error handled silently
     } finally {
       isLoading.value = false;
     }
+  }
+
+  void updateComingSoonContent() {
+    final List<ContentModel> comingSoonList = [];
+
+    // 1. Check categoryContentMap for any category slug containing 'coming' or 'comming'
+    categoryContentMap.forEach((slug, items) {
+      final cleanSlug = slug.toLowerCase().replaceAll(RegExp(r'[-_\s]'), '');
+      if (cleanSlug.contains('coming') || cleanSlug.contains('comming')) {
+        for (var item in items) {
+          if (!comingSoonList.any((existing) => existing.id == item.id)) {
+            comingSoonList.add(item);
+          }
+        }
+      }
+    });
+
+    // 2. Also check allContent for items with isComingSoon == true or category containing 'coming'/'comming'
+    for (var c in allContent) {
+      final matchesCategory = c.category.any((cat) {
+        final cleanCat = cat.toLowerCase().replaceAll(RegExp(r'[-_\s]'), '');
+        return cleanCat.contains('coming') || cleanCat.contains('comming');
+      });
+      if ((c.isComingSoon || matchesCategory) && !comingSoonList.any((existing) => existing.id == c.id)) {
+        comingSoonList.add(c);
+      }
+    }
+
+    comingSoonContent.assignAll(comingSoonList);
   }
 
   Future<void> fetchCategories() async {
@@ -115,6 +143,8 @@ class ContentController extends GetxController {
           }
         }
       }
+
+      updateComingSoonContent();
     } catch (e) {
       // Error handled silently
     }

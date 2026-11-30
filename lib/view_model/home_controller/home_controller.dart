@@ -36,9 +36,9 @@ class HomeController extends GetxController {
     String currentRoute = Get.currentRoute;
     if (currentRoute == AppRoutes.home) {
       selectedIndex.value = 0;
-    } else if (currentRoute == AppRoutes.search) {
+    } else if (currentRoute == AppRoutes.upcoming) {
       selectedIndex.value = 1;
-    } else if (currentRoute == AppRoutes.goPremium) {
+    } else if (currentRoute == AppRoutes.reels) {
       selectedIndex.value = 2;
     } else if (currentRoute == AppRoutes.downloads) {
       selectedIndex.value = 3;
@@ -83,10 +83,10 @@ class HomeController extends GetxController {
             Get.toNamed(AppRoutes.home);
             break;
           case 1:
-            Get.toNamed(AppRoutes.search);
+            Get.toNamed(AppRoutes.upcoming);
             break;
           case 2:
-            Get.toNamed(AppRoutes.goPremium);
+            Get.toNamed(AppRoutes.reels);
             break;
           case 3:
             Get.toNamed(AppRoutes.downloads);

@@ -1,5 +1,5 @@
 class AppConstants {
-  // static const String baseUrl = 'http://192.168.1.28:8000/api';
+  // static const String baseUrl = 'http://192.168.1.37:8000/api';
   static const String baseUrl = 'https://api.roccoplay.in/api';
 
   // Auth Endpoints
@@ -78,6 +78,13 @@ class AppConstants {
 
   /// company
   static const String companyInfo = '$baseUrl/companyInfo';
+
+  /// reels
+  static const String getReels = '$baseUrl/reels';
+  static String getReelDetail(String id) => '$baseUrl/reels/$id';
+  static String trackReelView(String id) => '$baseUrl/reels/$id/view';
+  static String toggleReelLike(String id) => '$baseUrl/reels/$id/like';
+  static String trackReelShare(String id) => '$baseUrl/reels/$id/share';
 
   /// voucher
   static const String redeemVoucher = '$baseUrl/voucher/redeem';

@@ -21,6 +21,8 @@ abstract class AppRoutes {
   static const downloads= '/downloads';
   static const payment= '/payment';
   static const search= '/search';
+  static const upcoming = '/upcoming';
+  static const reels = '/reels';
   static const top10= '/top10';
   static const searchWithMic= '/searchWithMic';
   static const notifications= '/notifications';

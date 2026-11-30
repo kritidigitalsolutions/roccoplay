@@ -49,10 +49,10 @@ class CustomBottomNavbar extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.spaceAround,
                 children: [
                   _buildNavItem(Icons.home, "Home", 0, iconSize, fontSize),
-                  _buildNavItem(Icons.search, "Search", 1, iconSize, fontSize),
+                  _buildNavItem(Icons.calendar_month, "Upcoming", 1, iconSize, fontSize),
                   _buildNavItem(
-                    Icons.workspace_premium,
-                    "Plans",
+                    Icons.movie_creation_outlined,
+                    "Reel",
                     2,
                     iconSize,
                     fontSize,

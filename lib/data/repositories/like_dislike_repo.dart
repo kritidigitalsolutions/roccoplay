@@ -10,15 +10,24 @@ class InteractionRepository {
     required String contentId,
     required String contentType,
     required String type,
+    String? action,
+    bool? isLiked,
   }) async {
     try {
+      final Map<String, dynamic> body = {
+        "contentId": contentId,
+        "contentType": contentType,
+        "type": type,
+      };
+      if (action != null && action.isNotEmpty) {
+        body["action"] = action;
+      }
+      if (isLiked != null) {
+        body["isLiked"] = isLiked;
+      }
       final response = await apiProvider.postApi(
         AppConstants.toggleInteraction,
-        {
-          "contentId": contentId,
-          "contentType": contentType,
-          "type": type,
-        },
+        body,
       );
 
       return response as Map<String, dynamic>?;

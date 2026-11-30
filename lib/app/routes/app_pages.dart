@@ -27,6 +27,8 @@ class AppPages {
   static final pages = [
     GetPage(name: AppRoutes.home, page: () => const MainHomePage()),
     GetPage(name: AppRoutes.search, page: () => const MainHomePage()),
+    GetPage(name: AppRoutes.upcoming, page: () => const MainHomePage()),
+    GetPage(name: AppRoutes.reels, page: () => const MainHomePage()),
     GetPage(name: AppRoutes.goPremium, page: () => const MainHomePage()),
     GetPage(name: AppRoutes.downloads, page: () => const MainHomePage()),
     GetPage(name: AppRoutes.profile, page: () => const MainHomePage()),
