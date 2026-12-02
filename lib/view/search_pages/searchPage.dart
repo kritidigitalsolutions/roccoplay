@@ -69,15 +69,10 @@ class _SearchPageState extends State<SearchPage> {
   @override
   Widget build(BuildContext context) {
     return PopScope(
-      canPop: false,
+      canPop: true,
       onPopInvokedWithResult: (didPop, result) {
         if (didPop) return;
-
-        if (MediaQuery.of(context).size.width <= 800) {
-          homeController.onItemTapped(0); // Home tab
-        } else {
-          Get.back();
-        }
+        Get.back();
       },
       child: Scaffold(
         backgroundColor: Colors.black,
@@ -98,57 +93,68 @@ class _SearchPageState extends State<SearchPage> {
                         /// SEARCH BAR
                         Padding(
                           padding: const EdgeInsets.all(15),
-                          child: TextField(
-                            controller: controller.searchController,
-                            onChanged: controller.updateSearchQuery,
-                            style: const TextStyle(color: Colors.white),
-                            decoration: InputDecoration(
-                              hintText: "Search for movies, shows & more",
-                              hintStyle: const TextStyle(color: Colors.white54),
-                              filled: true,
-                              fillColor: Colors.grey[900],
-                              prefixIcon: const Icon(
-                                Icons.search,
-                                color: Colors.white,
+                          child: Row(
+                            children: [
+                              IconButton(
+                                icon: const Icon(Icons.arrow_back, color: Colors.white),
+                                onPressed: () => Get.back(),
                               ),
-                              suffixIcon: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Obx(
-                                    () =>
-                                        controller.searchQuery.value.isNotEmpty
-                                        ? IconButton(
-                                            icon: const Icon(
-                                              Icons.clear,
-                                              color: Colors.white,
-                                            ),
-                                            onPressed: controller.clearSearch,
-                                          )
-                                        : const SizedBox.shrink(),
-                                  ),
-                                  IconButton(
-                                    icon: const Icon(
-                                      Icons.mic,
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: TextField(
+                                  controller: controller.searchController,
+                                  onChanged: controller.updateSearchQuery,
+                                  style: const TextStyle(color: Colors.white),
+                                  decoration: InputDecoration(
+                                    hintText: "Search for movies, shows & more",
+                                    hintStyle: const TextStyle(color: Colors.white54),
+                                    filled: true,
+                                    fillColor: Colors.grey[900],
+                                    prefixIcon: const Icon(
+                                      Icons.search,
                                       color: Colors.white,
                                     ),
-                                    onPressed: () async {
-                                      final result = await Get.toNamed(
-                                        AppRoutes.searchWithMic,
-                                      );
-                                      if (result != null && result is String) {
-                                        controller.searchController.text =
-                                            result;
-                                        controller.updateSearchQuery(result);
-                                      }
-                                    },
+                                    suffixIcon: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Obx(
+                                          () =>
+                                              controller.searchQuery.value.isNotEmpty
+                                              ? IconButton(
+                                                  icon: const Icon(
+                                                    Icons.clear,
+                                                    color: Colors.white,
+                                                  ),
+                                                  onPressed: controller.clearSearch,
+                                                )
+                                              : const SizedBox.shrink(),
+                                        ),
+                                        IconButton(
+                                          icon: const Icon(
+                                            Icons.mic,
+                                            color: Colors.white,
+                                          ),
+                                          onPressed: () async {
+                                            final result = await Get.toNamed(
+                                              AppRoutes.searchWithMic,
+                                            );
+                                            if (result != null && result is String) {
+                                              controller.searchController.text =
+                                                  result;
+                                              controller.updateSearchQuery(result);
+                                            }
+                                          },
+                                        ),
+                                      ],
+                                    ),
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                      borderSide: BorderSide.none,
+                                    ),
                                   ),
-                                ],
+                                ),
                               ),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                                borderSide: BorderSide.none,
-                              ),
-                            ),
+                            ],
                           ),
                         ),
 

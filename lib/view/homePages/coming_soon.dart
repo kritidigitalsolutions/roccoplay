@@ -3,7 +3,6 @@ import 'package:get/get.dart';
 import 'package:roccoplay/app/routes/app_routes.dart';
 import 'package:roccoplay/app/theme/app_colors.dart';
 import 'package:roccoplay/data/models/response_model/content_response_model/content_model.dart';
-import '../dramaDetails/dramaDetailsPage.dart';
 
 class ComingSoonSection extends StatelessWidget {
   final List<ContentModel> content;
@@ -73,24 +72,20 @@ class ComingSoonSection extends StatelessWidget {
                   child: Stack(
                     children: [
                       /// Poster Image
-                      // lib/modules/homePages/coming_soon.dart
-
                       ClipRRect(
                         borderRadius: BorderRadius.circular(15),
                         child: Image.network(
-                          item.poster ?? "",
+                          item.poster,
                           height: 250,
                           width: 170,
                           fit: BoxFit.cover,
                           cacheWidth: 250,
-                          // Agar URL galat ho ya image load na ho
                           errorBuilder: (context, error, stackTrace) => Container(
                             height: 250,
                             width: 170,
                             color: Colors.grey[900],
                             child: const Icon(Icons.broken_image, color: Colors.white54, size: 40),
                           ),
-                          // Agar URL null ho (Loading state)
                           loadingBuilder: (context, child, loadingProgress) {
                             if (loadingProgress == null) return child;
                             return Container(
@@ -144,7 +139,6 @@ class ComingSoonSection extends StatelessWidget {
     if (dateStr == null || dateStr.isEmpty) return "Coming Soon";
     try {
       final date = DateTime.parse(dateStr);
-      // Simple formatting: 31 March
       final months = ["Jan", "Feb", "March", "April", "May", "June", "July", "Aug", "Sept", "Oct", "Nov", "Dec"];
       return "${date.day} ${months[date.month - 1]}";
     } catch (e) {

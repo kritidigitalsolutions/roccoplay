@@ -11,6 +11,9 @@ import 'package:roccoplay/view_model/reel_controller/reel_controller.dart';
 import 'package:roccoplay/view_model/content_controller/content_controller.dart';
 import 'package:roccoplay/view_model/home_controller/home_controller.dart';
 import 'package:roccoplay/utils/share_helper.dart';
+import 'package:roccoplay/view_model/auth_controller/auth_controller.dart';
+import 'package:roccoplay/utils/custom_snackbar.dart';
+import 'package:roccoplay/utils/app_session.dart';
 
 class ReelsPage extends StatefulWidget {
   const ReelsPage({super.key});
@@ -135,6 +138,11 @@ class _ReelItemWidgetState extends State<ReelItemWidget> {
   bool _isMuted = false;
   bool _viewCounted = false;
   late final ReelController _reelController;
+
+  bool get _isLoggedIn =>
+      (Get.isRegistered<AuthController>() &&
+          Get.find<AuthController>().isLoggedIn.value) ||
+      AppSession.getLogin();
 
   @override
   void initState() {
@@ -460,6 +468,15 @@ class _ReelItemWidgetState extends State<ReelItemWidget> {
                   color: Colors.white,
                   label: "${widget.reel.sharesCount}",
                   onTap: () async {
+                    if (!_isLoggedIn) {
+                      CustomSnackbar.show(
+                        title: "Login Required",
+                        message: "Please sign in to share reels",
+                        isError: true,
+                      );
+                      Get.toNamed(AppRoutes.signIn);
+                      return;
+                    }
                     _reelController.trackShare(widget.reel.id);
                     await ShareHelper.shareContent(
                       title: widget.reel.title,
@@ -476,6 +493,15 @@ class _ReelItemWidgetState extends State<ReelItemWidget> {
                   color: widget.reel.isLiked ? Colors.red : Colors.white,
                   label: "${widget.reel.likesCount}",
                   onTap: () {
+                    if (!_isLoggedIn) {
+                      CustomSnackbar.show(
+                        title: "Login Required",
+                        message: "Please sign in to like reels",
+                        isError: true,
+                      );
+                      Get.toNamed(AppRoutes.signIn);
+                      return;
+                    }
                     _reelController.toggleLike(widget.reel.id);
                   },
                 ),
