@@ -19,6 +19,7 @@ import '../../view/profile/Rate_your_app.dart';
 import '../../view/profile/refund_policy_page.dart';
 import '../../view/profile/help_page.dart';
 import '../../view/profile/delete_account_page.dart';
+import '../../view/premium/goPremium.dart';
 import '../../widgets/catagory_widget.dart';
 import '../../view_model/auth_controller/auth_controller.dart';
 import 'app_routes.dart';
@@ -29,7 +30,7 @@ class AppPages {
     GetPage(name: AppRoutes.search, page: () => const MainHomePage()),
     GetPage(name: AppRoutes.upcoming, page: () => const MainHomePage()),
     GetPage(name: AppRoutes.reels, page: () => const MainHomePage()),
-    GetPage(name: AppRoutes.goPremium, page: () => const MainHomePage()),
+    GetPage(name: AppRoutes.goPremium, page: () => const GoPremiumPage()),
     GetPage(name: AppRoutes.downloads, page: () => const MainHomePage()),
     GetPage(name: AppRoutes.profile, page: () => const MainHomePage()),
     GetPage(name: AppRoutes.splash, page: () => const SplashScreen()),
