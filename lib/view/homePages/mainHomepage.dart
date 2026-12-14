@@ -17,7 +17,6 @@ import '../../view_model/profile/privacy_controller.dart';
 import '../navbar/bottomNavbar.dart';
 import '../navbar/downloads.dart';
 import 'auto_slider.dart';
-import 'coming_soon.dart';
 import 'upcoming_page.dart';
 import '../reels/reels_page.dart';
 import '../../widgets/home_slider_section.dart';
@@ -487,9 +486,7 @@ class _MainHomePageState extends State<MainHomePage> {
                         cleanSlug.contains('coming') ||
                         cleanSlug.contains('comming');
                     if (isComingSoon) {
-                      final items = catMap[cat.slug];
-                      return (items != null && items.isNotEmpty) ||
-                          contentController.comingSoonContent.isNotEmpty;
+                      return false;
                     }
                     final items = catMap[cat.slug];
                     return items != null && items.isNotEmpty;
@@ -514,10 +511,6 @@ class _MainHomePageState extends State<MainHomePage> {
                     cleanName == 'top10' ||
                     category.layout == 'top10';
 
-                final isComingSoon =
-                    cleanSlug.contains('coming') ||
-                    cleanSlug.contains('comming');
-
                 Widget categoryWidget;
                 if (isTop10) {
                   final categoryContent = catMap[category.slug]!;
@@ -534,24 +527,6 @@ class _MainHomePageState extends State<MainHomePage> {
                           content: categoryContent,
                           isSignedIn: authController.isLoggedIn.value,
                           isHorizontal: isHorizontal,
-                        ),
-                        const SizedBox(height: 15),
-                      ],
-                    ),
-                  );
-                } else if (isComingSoon) {
-                  final categoryContent = catMap[category.slug];
-                  final comingSoonItems =
-                      (categoryContent != null && categoryContent.isNotEmpty)
-                          ? categoryContent
-                          : contentController.comingSoonContent;
-
-                  categoryWidget = RepaintBoundary(
-                    child: Column(
-                      children: [
-                        ComingSoonSection(
-                          content: comingSoonItems,
-                          isSignedIn: authController.isLoggedIn.value,
                         ),
                         const SizedBox(height: 15),
                       ],
