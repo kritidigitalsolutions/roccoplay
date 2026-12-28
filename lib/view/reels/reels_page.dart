@@ -14,6 +14,7 @@ import 'package:roccoplay/utils/share_helper.dart';
 import 'package:roccoplay/view_model/auth_controller/auth_controller.dart';
 import 'package:roccoplay/utils/custom_snackbar.dart';
 import 'package:roccoplay/utils/app_session.dart';
+import 'package:flutter/rendering.dart';
 
 class ReelsPage extends StatefulWidget {
   const ReelsPage({super.key});
@@ -95,6 +96,13 @@ class _ReelsPageState extends State<ReelsPage> {
           child: PageView.builder(
             controller: _pageController,
             scrollDirection: Axis.vertical,
+            pageSnapping: false, // ye zaroori hai, warna custom physics nahi chalegi
+            physics: const SensitivePageScrollPhysics(
+              parent: AlwaysScrollableScrollPhysics(
+                parent: ClampingScrollPhysics(),
+              ),
+            ),
+            allowImplicitScrolling: true,
             itemCount: reelsList.length,
             onPageChanged: (index) {
               setState(() {
@@ -108,7 +116,11 @@ class _ReelsPageState extends State<ReelsPage> {
             itemBuilder: (context, index) {
               final reel = reelsList[index];
               final bool isActive = isTabSelected && (_currentIndex == index);
-              return ReelItemWidget(reel: reel, isActive: isActive);
+              return ReelItemWidget(
+                key: ValueKey(reel.id), // video dusri reel me mix na ho
+                reel: reel,
+                isActive: isActive,
+              );
             },
           ),
         );
@@ -973,6 +985,80 @@ class _YouTubeReelPlayerState extends State<YouTubeReelPlayer> {
             ),
           ),
       ],
+    );
+  }
+}
+
+class SensitivePageScrollPhysics extends PageScrollPhysics {
+  const SensitivePageScrollPhysics({super.parent});
+
+  /// Page height ka 8% drag = next/previous reel
+  static const double _dragThreshold = 0.08;
+
+  @override
+  SensitivePageScrollPhysics applyTo(ScrollPhysics? ancestor) {
+    return SensitivePageScrollPhysics(parent: buildParent(ancestor));
+  }
+
+  @override
+  double get minFlingDistance => 8.0;
+
+  @override
+  double get minFlingVelocity => 50.0;
+
+  @override
+  SpringDescription get spring => SpringDescription.withDampingRatio(
+    mass: 0.5,
+    stiffness: 200.0,
+    ratio: 1.1, // no bounce
+  );
+
+  @override
+  Simulation? createBallisticSimulation(
+      ScrollMetrics position,
+      double velocity,
+      ) {
+    if ((velocity <= 0.0 && position.pixels <= position.minScrollExtent) ||
+        (velocity >= 0.0 && position.pixels >= position.maxScrollExtent)) {
+      return super.createBallisticSimulation(position, velocity);
+    }
+
+    final Tolerance tolerance = toleranceFor(position);
+    final double page = position.pixels / position.viewportDimension;
+    final ScrollDirection direction = position is ScrollPosition
+        ? position.userScrollDirection
+        : ScrollDirection.idle;
+
+    double target;
+    if (velocity > tolerance.velocity) {
+      target = page.floorToDouble() + 1; // flick up: next
+    } else if (velocity < -tolerance.velocity) {
+      target = page.ceilToDouble() - 1; // flick down: previous
+    } else if (direction == ScrollDirection.reverse) {
+      final double base = page.floorToDouble(); // slow drag up
+      target = page - base > _dragThreshold ? base + 1 : base;
+    } else if (direction == ScrollDirection.forward) {
+      final double base = page.ceilToDouble(); // slow drag down
+      target = base - page > _dragThreshold ? base - 1 : base;
+    } else {
+      target = page.roundToDouble();
+    }
+
+    final double targetPixels = (target * position.viewportDimension).clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent,
+    );
+
+    if ((targetPixels - position.pixels).abs() <= tolerance.distance) {
+      return null;
+    }
+
+    return ScrollSpringSimulation(
+      spring,
+      position.pixels,
+      targetPixels,
+      velocity,
+      tolerance: tolerance,
     );
   }
 }
