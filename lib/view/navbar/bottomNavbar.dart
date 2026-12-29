@@ -17,7 +17,6 @@ class CustomBottomNavbar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-
     double width = MediaQuery.of(context).size.width;
     double height = MediaQuery.of(context).size.height;
 
@@ -28,9 +27,9 @@ class CustomBottomNavbar extends StatelessWidget {
     return SafeArea(
       child: Padding(
         padding: EdgeInsets.only(
-          left: width * 0.05,
-          right: width * 0.05,
-          bottom: height * 0.01, // Reduced bottom padding since SafeArea adds its own
+          left: width * 0.04,
+          right: width * 0.04,
+          bottom: height * 0.01,
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(width * 0.07),
@@ -49,22 +48,10 @@ class CustomBottomNavbar extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.spaceAround,
                 children: [
                   _buildNavItem(Icons.home, "Home", 0, iconSize, fontSize),
-                  _buildNavItem(Icons.search, "Search", 1, iconSize, fontSize),
-                  _buildNavItem(
-                    Icons.workspace_premium,
-                    "Plans",
-                    2,
-                    iconSize,
-                    fontSize,
-                  ),
+                  _buildNavItem(Icons.event_note, "Upcoming", 1, iconSize, fontSize),
+                  _buildNavItem(Icons.movie_filter, "Reel", 2, iconSize, fontSize),
                   if (!kIsWeb)
-                    _buildNavItem(
-                      Icons.download,
-                      "Downloads",
-                      3,
-                      iconSize,
-                      fontSize,
-                    ),
+                    _buildNavItem(Icons.download, "Downloads", 3, iconSize, fontSize),
                   _buildNavItem(Icons.menu, "More", 4, iconSize, fontSize),
                 ],
               ),
@@ -76,24 +63,21 @@ class CustomBottomNavbar extends StatelessWidget {
   }
 
   Widget _buildNavItem(
-      IconData icon,
-      String label,
-      int index,
-      double iconSize,
-      double fontSize,
-      ) {
-
+    IconData icon,
+    String label,
+    int index,
+    double iconSize,
+    double fontSize,
+  ) {
     bool isSelected = selectedIndex == index;
 
     return GestureDetector(
       onTap: () => onItemTapped(index),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 250),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
-          color: isSelected
-              ? AppColors.buttonColor
-              : Colors.transparent,
+          color: isSelected ? AppColors.buttonColor : Colors.transparent,
           borderRadius: BorderRadius.circular(12),
         ),
         child: Column(

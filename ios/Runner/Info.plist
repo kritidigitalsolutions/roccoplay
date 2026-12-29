@@ -28,10 +28,14 @@
 	<string>ca-app-pub-4529616898084985~1875324025</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>Copyright © 2026 RoccoPlay. All rights reserved.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>This app needs microphone access for voice search</string>
+	<string>RoccoPlay requires microphone access for voice search in the app.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>This app requires speech recognition access to search for movies, shows, and artists using your voice.</string>
+	<string>RoccoPlay requires speech recognition access to search for movies, shows, and artists using your voice.</string>
+	<key>NSUserTrackingUsageDescription</key>
+	<string>This identifier will be used to deliver personalized ads and relevant content to you.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -55,6 +59,11 @@
 	</dict>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+		<string>fetch</string>
+	</array>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>

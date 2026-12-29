@@ -4,6 +4,7 @@ import 'package:get/get.dart';
 import 'package:roccoplay/app/routes/app_routes.dart';
 import 'package:roccoplay/view_model/auth_controller/auth_controller.dart';
 import 'package:roccoplay/view_model/content_controller/content_controller.dart';
+import 'package:roccoplay/view_model/home_controller/home_controller.dart';
 import 'package:roccoplay/view_model/search_controller/search_controller.dart';
 
 import '../../app/theme/app_colors.dart';
@@ -220,29 +221,48 @@ class _SearchPageState extends State<SearchPage> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          RichText(
-            text: const TextSpan(
-              children: [
-                TextSpan(
-                  text: "Sea",
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 26,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.5,
-                  ),
+          Row(
+            children: [
+              IconButton(
+                icon: const Icon(Icons.arrow_back, color: Colors.white),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(),
+                onPressed: () {
+                  if (Navigator.canPop(context)) {
+                    Get.back();
+                  } else if (Get.isRegistered<HomeController>()) {
+                    Get.find<HomeController>().onItemTapped(0);
+                  } else {
+                    Get.offAllNamed(AppRoutes.home);
+                  }
+                },
+              ),
+              const SizedBox(width: 12),
+              RichText(
+                text: const TextSpan(
+                  children: [
+                    TextSpan(
+                      text: "Sea",
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 26,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.5,
+                      ),
+                    ),
+                    TextSpan(
+                      text: "rch",
+                      style: TextStyle(
+                        color: AppColors.buttonColor,
+                        fontSize: 26,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.5,
+                      ),
+                    ),
+                  ],
                 ),
-                TextSpan(
-                  text: "rch",
-                  style: TextStyle(
-                    color: AppColors.buttonColor,
-                    fontSize: 26,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.5,
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
           Material(
             color: Colors.transparent,

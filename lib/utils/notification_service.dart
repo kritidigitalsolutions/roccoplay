@@ -7,6 +7,8 @@ import 'package:hive/hive.dart';
 import '../data/network/base_api_service.dart';
 import '../utils/constants.dart';
 
+import 'app_session.dart';
+
 class NotificationService extends GetxController {
   static NotificationService get to => Get.find();
 
@@ -24,27 +26,71 @@ class NotificationService extends GetxController {
     
     try {
       /// 🔐 Request Permission
-      NotificationSettings settings = await _firebaseMessaging.requestPermission(
+      await _firebaseMessaging.requestPermission(
         alert: true,
         badge: true,
         sound: true,
       );
 
+      // On iOS, check APNs token generation explicitly
+      if (defaultTargetPlatform == TargetPlatform.iOS) {
+        String? apnsToken;
+        for (int i = 0; i < 10; i++) {
+          try {
+            apnsToken = await _firebaseMessaging.getAPNSToken();
+            if (apnsToken != null) {
+              debugPrint("🍎 [APNs Token Generated Successfully]: $apnsToken");
+              break;
+            }
+          } catch (e) {
+            debugPrint("⚠️ [APNs Token Check Error]: $e");
+          }
+          await Future.delayed(const Duration(seconds: 1));
+        }
+        if (apnsToken == null) {
+          debugPrint("❌ [APNs Token]: Still NULL after 10 seconds! Check Xcode Push Notifications capability, Provisioning Profile, and APNs key in Firebase Console (Note: Push notifications do not work on iOS Simulators).");
+        }
+      }
+
       // Get FCM Token
-      _currentToken = await _firebaseMessaging.getToken(
-        vapidKey: kIsWeb ? "YOUR_PUBLIC_VAPID_KEY" : null, // Optional for web
-      );
+      try {
+        _currentToken = await _firebaseMessaging.getToken(
+          vapidKey: kIsWeb ? "YOUR_PUBLIC_VAPID_KEY" : null, // Optional for web
+        );
+      } catch (e) {
+        debugPrint("⚠️ [FCM getToken Warning]: $e");
+      }
+
+      debugPrint("🔍 [FCM Token Raw]: $_currentToken");
 
       if (_currentToken != null) {
-        uploadToken(); // Use the standardized upload method
+        debugPrint("================================");
+        debugPrint("🔥 [FCM TOKEN START]:");
+        for (int i = 0; i < _currentToken!.length; i += 800) {
+          int end = (i + 800 < _currentToken!.length) ? i + 800 : _currentToken!.length;
+          debugPrint(_currentToken!.substring(i, end));
+        }
+        debugPrint("================================");
+      } else {
+        debugPrint("⚠️ [FCM Token]: Token returned NULL initially from Firebase.");
       }
+
+      // Always call uploadToken (it will handle token acquisition retry and auth check)
+      uploadToken();
     } catch (e) {
-      // Error handled silently
+      debugPrint("❌ [FCM Error]: $e");
     }
 
     // Listen for token refresh
     _firebaseMessaging.onTokenRefresh.listen((newToken) {
       _currentToken = newToken;
+      debugPrint("================================");
+      debugPrint("🔄 [FCM TOKEN REFRESHED START]:");
+      for (int i = 0; i < _currentToken!.length; i += 800) {
+        int end = (i + 800 < _currentToken!.length) ? i + 800 : _currentToken!.length;
+        debugPrint(_currentToken!.substring(i, end));
+      }
+      debugPrint("================================");
       uploadToken();
     });
 
@@ -52,8 +98,14 @@ class NotificationService extends GetxController {
     if (!kIsWeb) {
       const AndroidInitializationSettings androidSettings =
           AndroidInitializationSettings('@mipmap/ic_launcher');
+      const DarwinInitializationSettings iosSettings =
+          DarwinInitializationSettings(
+        requestAlertPermission: true,
+        requestBadgePermission: true,
+        requestSoundPermission: true,
+      );
       const InitializationSettings initSettings =
-          InitializationSettings(android: androidSettings);
+          InitializationSettings(android: androidSettings, iOS: iosSettings);
 
       await _localNotificationsPlugin.initialize(
         initSettings,
@@ -80,18 +132,63 @@ class NotificationService extends GetxController {
     fetchNotifications(); // Initial fetch from server
   }
 
-  /// 📡 Standardized method to send token to backend
+  /// 📡 Standardized method to send token to backend with retry & auth check
   Future<void> uploadToken() async {
-    if (_currentToken == null) return;
+    // 1. Verify user is logged in
+    final String? authToken = AppSession.getToken();
+    if (authToken == null || authToken.isEmpty) {
+      debugPrint("⚠️ [FCM TOKEN UPLOAD]: User not logged in yet (auth token is null/empty). Skipping token upload until login.");
+      return;
+    }
+
+    // 2. Retry getting FCM token if null (handling async Firebase/APNs initialization delay)
+    if (_currentToken == null) {
+      for (int attempt = 1; attempt <= 5; attempt++) {
+        try {
+          // On iOS, ensure APNs token is available before calling getToken()
+          if (defaultTargetPlatform == TargetPlatform.iOS) {
+            String? apnsToken;
+            for (int i = 0; i < 3; i++) {
+              apnsToken = await _firebaseMessaging.getAPNSToken();
+              if (apnsToken != null) break;
+              await Future.delayed(const Duration(seconds: 1));
+            }
+            if (apnsToken == null) {
+              debugPrint("⚠️ [FCM TOKEN UPLOAD]: APNs token not set yet on attempt $attempt (Are you on iOS Simulator?). Retrying...");
+              await Future.delayed(const Duration(seconds: 2));
+              continue;
+            }
+          }
+
+          _currentToken = await _firebaseMessaging.getToken();
+          if (_currentToken != null && _currentToken!.isNotEmpty) {
+            debugPrint("🔥 [FCM Token Acquired on attempt $attempt]: $_currentToken");
+            break;
+          }
+        } catch (e) {
+          debugPrint("⚠️ [FCM Error getting token on attempt $attempt]: $e");
+        }
+        if (_currentToken == null) {
+          await Future.delayed(const Duration(seconds: 2));
+        }
+      }
+    }
+
+    if (_currentToken == null) {
+      debugPrint("⚠️ [FCM TOKEN UPLOAD]: Token is still null after retries. (If running on iOS Simulator, APNs tokens are not supported).");
+      return;
+    }
     
+    debugPrint("📡 [FCM TOKEN UPLOAD]: Sending token to server...");
     try {
       final BaseApiService apiService = Get.find<BaseApiService>();
-      await apiService.pacthApi(
+      final response = await apiService.pacthApi(
         AppConstants.updateFcmToken,
         {'fcmToken': _currentToken},
       );
+      debugPrint("✅ [FCM TOKEN UPLOAD]: Success -> $response");
     } catch (e) {
-      // Error handled silently
+      debugPrint("❌ [FCM TOKEN UPLOAD ERROR]: $e");
     }
   }
 

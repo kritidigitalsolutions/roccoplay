@@ -1,11 +1,8 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
-import 'package:razorpay_flutter/razorpay_flutter.dart';
-import 'package:url_launcher/url_launcher.dart';
-import 'package:roccoplay/utils/service/razorpay_web_service.dart';
-import 'package:roccoplay/utils/service/script_loader.dart';
+import 'package:in_app_purchase/in_app_purchase.dart';
 import 'package:roccoplay/utils/service/meta_event_service.dart';
 import 'package:roccoplay/utils/service/firebase_analytics_service.dart';
 import '../../data/models/response_model/plan_response/plan_model.dart';
@@ -14,14 +11,16 @@ import '../../data/repositories/premium_repository.dart';
 import '../../utils/constants.dart';
 import '../../utils/custom_snackbar.dart';
 import '../auth_controller/auth_controller.dart';
-import '../../view/premium/payment_webview_page.dart';
-import '../../view/premium/payment_success_page.dart';
 import '../../widgets/ad_widget/app_open_ad_helper.dart';
 
 class PremiumController extends GetxController {
   late final PremiumRepository _repository;
   final AuthController _authController = Get.find<AuthController>();
-  Razorpay? _razorpay;
+  
+  // 🛒 In-App Purchase variables
+  final InAppPurchase _inAppPurchase = InAppPurchase.instance;
+  StreamSubscription<List<PurchaseDetails>>? _iapSubscription;
+  var storeProducts = <String, ProductDetails>{}.obs;
 
   var selectedPlanIndex = 0.obs;
   // Use AuthController's isLoggedIn status instead of local copy
@@ -96,46 +95,21 @@ class PremiumController extends GetxController {
       subscriptionData.value != null &&
       subscriptionData.value!['status'] == 'active';
 
-  /// Helper to check if a backend response indicates explicit payment success
-  bool _isResponsePaymentSuccess(dynamic response) {
-    if (response == null || response['success'] != true) {
-      return false;
-    }
-
-    final data = response['data'] is Map<String, dynamic> ? response['data'] : response;
-
-    // Check Zaakpay / gateway responseCode if present
-    String responseCode = (data['responseCode'] ?? response['responseCode'] ?? '').toString().trim();
-    if (responseCode.isNotEmpty) {
-      if (responseCode != '100' && responseCode != '200' && responseCode != '0') {
-        return false;
-      }
-    }
-
-    String status = (data['status'] ?? data['paymentStatus'] ?? data['orderStatus'] ?? data['txnStatus'] ?? response['status'] ?? '').toString().toLowerCase().trim();
-
-    if (status.contains('fail') ||
-        status.contains('cancel') ||
-        status.contains('declin') ||
-        status.contains('error') ||
-        status.contains('pending') ||
-        status.contains('abort')) {
-      return false;
-    }
-
-    return true;
-  }
-
   @override
   void onInit() {
     super.onInit();
     _repository = PremiumRepository(Get.find<BaseApiService>());
-    
-    if (!kIsWeb) {
-      _razorpay = Razorpay();
-      _razorpay!.on(Razorpay.EVENT_PAYMENT_SUCCESS, _handlePaymentSuccess);
-      _razorpay!.on(Razorpay.EVENT_PAYMENT_ERROR, _handlePaymentError);
-      _razorpay!.on(Razorpay.EVENT_EXTERNAL_WALLET, _handleExternalWallet);
+
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      // 🛒 Initialize In-App Purchase Stream for iOS only
+      final Stream<List<PurchaseDetails>> purchaseUpdated = _inAppPurchase.purchaseStream;
+      _iapSubscription = purchaseUpdated.listen((purchaseDetailsList) {
+        _handleIapPurchaseUpdates(purchaseDetailsList);
+      }, onDone: () {
+        _iapSubscription?.cancel();
+      }, onError: (error) {
+        debugPrint("❌ [IAP STREAM ERROR] $error");
+      });
     }
 
     // Fetch plans for current platform only
@@ -177,10 +151,61 @@ class PremiumController extends GetxController {
             .map((e) => PlanModel.fromJson(e))
             .where((p) => platform == "website" ? p.platform == "website" : p.platform != "website")
             .toList();
+
+        List<PlanModel> finalPlans = planList;
+
+        // 🛒 Query IAP Store Products ONLY on iOS
+        if (defaultTargetPlatform == TargetPlatform.iOS && platform != "website") {
+          try {
+            final bool available = await _inAppPurchase.isAvailable();
+            if (available) {
+              final Set<String> productIds = planList
+                  .map((p) => p.productId.isNotEmpty ? p.productId : p.id)
+                  .toSet();
+              debugPrint("🛒 [IAP QUERY] Querying product IDs: $productIds");
+              final ProductDetailsResponse productDetailsResponse =
+                  await _inAppPurchase.queryProductDetails(productIds);
+
+              if (productDetailsResponse.error == null &&
+                  productDetailsResponse.productDetails.isNotEmpty) {
+                final storeMap = {
+                  for (var p in productDetailsResponse.productDetails) p.id: p
+                };
+                storeProducts.assignAll(storeMap);
+
+                // ✅ Filter and update prices from store (converting USD to INR at ~83 rate)
+                finalPlans = planList.where((plan) {
+                  final key = plan.productId.isNotEmpty ? plan.productId : plan.id;
+                  return storeMap.containsKey(key);
+                }).map((plan) {
+                  final key = plan.productId.isNotEmpty ? plan.productId : plan.id;
+                  final productDetails = storeMap[key]!;
+                  final double inrPrice = productDetails.rawPrice * 83.0; // Convert USD to INR
+                  return plan.copyWith(
+                    name: productDetails.title,
+                    price: inrPrice,
+                  );
+                }).toList();
+
+                debugPrint("✅ [IAP FILTERED PLANS] Showing ${finalPlans.length} plans available in store.");
+              } else {
+                debugPrint("⚠️ [IAP QUERY] No products returned from store (Simulator or Sandbox not linked). Falling back to backend plans for testing.");
+                finalPlans = planList;
+              }
+            } else {
+              debugPrint("⚠️ [IAP] Store not available. Falling back to backend plans.");
+              finalPlans = planList;
+            }
+          } catch (e) {
+            debugPrint("⚠️ [IAP EXCEPTION] $e");
+            finalPlans = planList;
+          }
+        }
+
         if (platform == "website") {
           webPlans.assignAll(planList);
         } else {
-          appPlans.assignAll(planList);
+          appPlans.assignAll(finalPlans);
         }
       }
     } catch (e) {
@@ -216,9 +241,9 @@ class PremiumController extends GetxController {
     isPromoApplied.value = false;
     appliedPromoCode.value = "";
     if (index < plans.length) {
-      originalPrice.value = (plans[index].price).toDouble();
+      originalPrice.value = plans[index].price;
       discountedPrice.value = originalPrice.value;
-      selectedPrice.value = "₹${plans[index].price}";
+      selectedPrice.value = "₹${plans[index].price.toStringAsFixed(0)}";
     }
   }
 
@@ -247,9 +272,9 @@ class PremiumController extends GetxController {
     }
   }
 
-  /// 🔹 Start Payment Process (Triggered when user clicks Continue)
+  /// 🔹 Start Payment Process (Triggered when user clicks Continue via In-App Purchase)
   Future<void> startPayment(String planId) async {
-    debugPrint("💳 [START PAYMENT] Razorpay planId: $planId");
+    debugPrint("💳 [START PAYMENT] planId: $planId");
     if (hasActiveSubscription) {
       CustomSnackbar.show(title: "Info", message: "Already Purchased");
       return;
@@ -260,198 +285,35 @@ class PremiumController extends GetxController {
       if (Get.isBottomSheetOpen == true) Get.back();
 
       isSubscribing.value = true;
-      final apiService = Get.find<BaseApiService>();
 
-      String phone = _authController.userData.value?['phone'] ?? '';
-      phone = phone.replaceAll(RegExp(r'\D'), '');
-      if (phone.length > 10) {
-        phone = phone.substring(phone.length - 10);
-      }
+      final plan = plans.firstWhereOrNull((p) => p.id == planId || p.productId == planId);
+      final productId = plan != null && plan.productId.isNotEmpty ? plan.productId : planId;
+      final productDetails = storeProducts[productId];
 
-      Map<String, dynamic> body = {
-        "planId": planId,
-        "phone": phone,
-        "email": _authController.userData.value?['email'] ?? '',
-        "platform": currentPlatform.value,
-      };
-      if (isPromoApplied.value) {
-        body["promoCode"] = appliedPromoCode.value;
-      }
-
-      debugPrint("🚀 [CREATE ORDER REQ] Body: $body");
-      final response = await apiService.postApi(
-        AppConstants.createOrder,
-        body,
-      );
-      debugPrint("📥 [CREATE ORDER RES] Response: $response");
-
-      MetaEventService.instance.subscriptionStart(
-        planId: planId,
-        amount: response['finalAmount'],
-        currency: 'IN',
-      );
-      FirebaseAnalyticsService.instance.subscriptionStart(
-        planId: planId,
-        amount: response['finalAmount'],
-        currency: 'IN',
-      );
-
-      if (response != null && response['success'] == true) {
-        var options = {
-          'key': response['key'],
-          'amount': response['order']['amount'],
-          'name': 'Rocco Play',
-          'order_id': response['order']['id'],
-          'description': 'Subscription Plan',
-          'prefill': {
-            'contact': _authController.userData.value?['phone'] ?? '',
-            'email': _authController.userData.value?['email'] ?? '',
-          },
-          'notes': {
-            'planId': planId,
-            'promoCode': isPromoApplied.value ? appliedPromoCode.value : "",
-          },
-        };
-
-        if (kIsWeb) {
-          await ScriptLoader.loadScript('https://checkout.razorpay.com/v1/checkout.js');
-          
-          RazorpayWebService.checkout(
-            options: options,
-            onSuccess: (paymentId, orderId, signature) {
-              debugPrint("✅ [RAZORPAY WEB SUCCESS] paymentId: $paymentId, orderId: $orderId");
-              _verifyRazorpayPayment(
-                paymentId: paymentId,
-                orderId: orderId,
-                signature: signature,
-              );
-            },
-            onFailure: (errorMessage) {
-              isSubscribing.value = false;
-              debugPrint("❌ [RAZORPAY WEB ERROR] $errorMessage");
-              CustomSnackbar.show(
-                title: "Payment Failed",
-                message: errorMessage,
-                isError: true,
-              );
-            },
-          );
-        } else {
-          _razorpay?.open(options);
-        }
+      if (productDetails != null) {
+        debugPrint("🛒 [IAP BUY] Initiating store purchase for productId: $productId");
+        final PurchaseParam purchaseParam = PurchaseParam(productDetails: productDetails);
+        await _inAppPurchase.buyNonConsumable(purchaseParam: purchaseParam);
+      } else {
+        debugPrint("❌ [IAP BUY ERROR] ProductDetails not found in store cache for $productId.");
+        CustomSnackbar.show(
+          title: "Error",
+          message: "Product not found in App Store",
+          isError: true,
+        );
+        isSubscribing.value = false;
+        AppOpenAdHelper.suppressed = false;
       }
     } catch (e) {
       debugPrint("❌ [START PAYMENT EXCEPTION] $e");
-      String errorMsg = e.toString();
-      if (errorMsg.contains("already has an active subscription") ||
-          errorMsg.contains("already purchased")) {
-        CustomSnackbar.show(title: "Info", message: "Already Purchased");
-      } else {
-        CustomSnackbar.show(
-          title: "Payment Failed",
-          message: "Something went wrong",
-          isError: true,
-        );
-      }
-    } finally {
-      AppOpenAdHelper.suppressed = false;
       isSubscribing.value = false;
-    }
-  }
-
-  void _handlePaymentSuccess(PaymentSuccessResponse response) async {
-    debugPrint("✅ [RAZORPAY NATIVE SUCCESS] paymentId: ${response.paymentId}, orderId: ${response.orderId}");
-    _verifyRazorpayPayment(
-      paymentId: response.paymentId ?? "",
-      orderId: response.orderId ?? "",
-      signature: response.signature ?? "",
-    );
-  }
-
-  Future<void> _verifyRazorpayPayment({
-    required String paymentId,
-    required String orderId,
-    required String signature,
-  }) async {
-    debugPrint("🔍 [VERIFY RAZORPAY] paymentId: $paymentId, orderId: $orderId");
-    try {
-      isSubscribing.value = true;
-      final apiService = Get.find<BaseApiService>();
-
-      final String planId = plans[selectedPlanIndex.value].id;
-      var amount = plans[selectedPlanIndex.value].price;
-
-      final verifyResponse = await apiService.postApi(
-        AppConstants.verifyPayment,
-        {
-          "razorpay_order_id": orderId,
-          "razorpay_payment_id": paymentId,
-          "razorpay_signature": signature,
-          "planId": planId,
-        },
-      );
-      debugPrint("📥 [VERIFY RAZORPAY RES] Response: $verifyResponse");
-
-      if (verifyResponse != null && verifyResponse['success'] == true) {
-        await fetchSubscriptionStatus(currentPlatform.value);
-        if (hasActiveSubscription) {
-          MetaEventService.instance.paymentComplete(
-            planId: planId,
-            amount: amount.toDouble(),
-            currency: 'IN',
-          );
-          FirebaseAnalyticsService.instance.paymentComplete(
-            planId: planId,
-            amount: amount.toDouble(),
-            currency: 'IN',
-          );
-          CustomSnackbar.show(
-            title: "Success",
-            message: "Payment Success",
-            isSuccess: true,
-          );
-        } else {
-          CustomSnackbar.show(
-            title: "Payment Failed",
-            message: "Subscription could not be activated",
-            isError: true,
-          );
-        }
-      } else {
-        CustomSnackbar.show(
-          title: "Payment Failed",
-          message: verifyResponse?['message'] ?? "Payment verification failed",
-          isError: true,
-        );
-      }
-    } catch (e) {
-      debugPrint("❌ [VERIFY RAZORPAY EXCEPTION] $e");
+      AppOpenAdHelper.suppressed = false;
       CustomSnackbar.show(
-        title: "Payment Failed",
-        message: "Something went wrong",
+        title: "Purchase Failed",
+        message: e.toString(),
         isError: true,
       );
-    } finally {
-      isSubscribing.value = false;
     }
-  }
-
-  void _handlePaymentError(PaymentFailureResponse response) {
-    debugPrint("❌ [RAZORPAY PAYMENT ERROR] Code: ${response.code}, Message: ${response.message}");
-    isSubscribing.value = false;
-    CustomSnackbar.show(
-      title: "Payment Failed",
-      message: "Payment Failed",
-      isError: true,
-    );
-  }
-
-  void _handleExternalWallet(ExternalWalletResponse response) {
-    debugPrint("👛 [RAZORPAY WALLET] Wallet: ${response.walletName}");
-    CustomSnackbar.show(
-      title: "External Wallet",
-      message: "Wallet: ${response.walletName}",
-    );
   }
 
   /// 🔹 Apply Code Logic
@@ -510,1198 +372,7 @@ class PremiumController extends GetxController {
   }
 
   Future<void> subscribeToPlan(String planId, {String? promoCode}) async {
-    if (hasActiveSubscription) {
-      CustomSnackbar.show(title: "Info", message: "Already Purchased");
-      return;
-    }
-
-    if (discountedPrice.value > 0) {
-      try {
-        isSubscribing.value = true;
-
-        if (paymentGateways.value == null) {
-          await fetchPaymentGateways();
-        }
-
-        isSubscribing.value = false;
-
-        if (paymentGateways.value != null) {
-          _showGatewaySelectionBottomSheet(
-            planId,
-            gatewayData: paymentGateways.value!,
-          );
-        } else {
-          CustomSnackbar.show(
-            title: "Error",
-            message: "Unable to load payment methods. Please try again.",
-            isError: true,
-          );
-        }
-      } catch (e) {
-        isSubscribing.value = false;
-        CustomSnackbar.show(
-          title: "Error",
-          message: "Something went wrong while fetching payment methods",
-          isError: true,
-        );
-      }
-    } else {
-      try {
-        isSubscribing.value = true;
-        final response = await _repository.subscribeToPlan(
-          planId,
-          promoCode:
-              promoCode ??
-              (isPromoApplied.value ? appliedPromoCode.value : null),
-          platform: currentPlatform.value,
-        );
-
-        if (response != null && response['success'] == true) {
-          MetaEventService.instance.paymentComplete(
-            planId: planId,
-            amount: 0.0,
-            currency: 'INR',
-          );
-          FirebaseAnalyticsService.instance.paymentComplete(
-            planId: planId,
-            amount: 0.0,
-            currency: 'INR',
-          );
-          CustomSnackbar.show(
-            title: "Success",
-            message: "Payment Success",
-            isSuccess: true,
-          );
-          fetchSubscriptionStatus(currentPlatform.value);
-        }
-      } catch (e) {
-        String errorMsg = e.toString();
-        if (errorMsg.contains("already has an active subscription") ||
-            errorMsg.contains("already purchased")) {
-          CustomSnackbar.show(title: "Info", message: "Already Purchased");
-        } else {
-          CustomSnackbar.show(
-            title: "Payment Failed",
-            message: "Something went wrong",
-            isError: true,
-          );
-        }
-      } finally {
-        isSubscribing.value = false;
-      }
-    }
-  }
-
-  /// 🔹 Helper for Web Payment Status
-  void _showWebPaymentStatusDialog({
-    required String orderId,
-    required String planId,
-    required Function(String, String) onCheckStatus,
-  }) {
-    Get.dialog(
-      AlertDialog(
-        backgroundColor: const Color(0xFF16161F),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Row(
-          children: [
-            Icon(Icons.info_outline, color: Colors.pinkAccent),
-            SizedBox(width: 10),
-            Text("Payment Started",
-                style: TextStyle(color: Colors.white, fontSize: 18)),
-          ],
-        ),
-        content: const Text(
-          "We've opened the payment gateway in a new tab. Once you complete the payment, come back here and click the button below to activate your plan.",
-          style: TextStyle(color: Colors.white70),
-        ),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.all(8.0),
-            child: SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.pinkAccent,
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                onPressed: () {
-                  Get.back();
-                  onCheckStatus(orderId, planId);
-                },
-                child: const Text(
-                  "Check Payment Status",
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-      barrierDismissible: false,
-    );
-  }
-
-  /// 🔹 Start Zaakpay Payment Process
-  Future<void> startZaakpayPayment(String planId) async {
-    debugPrint("💳 [INITIATE ZAAKPAY] planId: $planId");
-    try {
-      AppOpenAdHelper.suppressed = true;
-      if (Get.isBottomSheetOpen == true) Get.back();
-
-      isSubscribing.value = true;
-      final apiService = Get.find<BaseApiService>();
-
-      String phone = _authController.userData.value?['phone'] ?? '';
-      phone = phone.replaceAll(RegExp(r'\D'), '');
-      if (phone.length > 10) {
-        phone = phone.substring(phone.length - 10);
-      }
-
-      Map<String, dynamic> body = {
-        "planId": planId,
-        "phone": phone,
-        "email": _authController.userData.value?['email'] ?? '',
-        "name": _authController.userData.value?['name'] ?? '',
-        "platform": currentPlatform.value,
-      };
-      if (isPromoApplied.value) {
-        body["promoCode"] = appliedPromoCode.value;
-      }
-
-      debugPrint("🚀 [INITIATE ZAAKPAY REQ] Body: $body");
-      final response = await apiService.postApi(
-        AppConstants.initiateZaakpay,
-        body,
-      );
-      debugPrint("📥 [INITIATE ZAAKPAY RES] Response: $response");
-
-      if (response != null && response['success'] == true) {
-        final paymentUrl = response['paymentUrl'] as String?;
-        final orderId = response['orderId'] as String?;
-        var params = response['params'] as Map<String, dynamic>?;
-
-        if (paymentUrl != null && orderId != null && params != null) {
-          if (params.containsKey('returnUrl')) {
-            String returnUrl = params['returnUrl'] ?? '';
-            if (returnUrl.contains('localhost')) {
-              try {
-                final uri = Uri.parse(AppConstants.baseUrl);
-                final authority = uri.authority;
-                returnUrl = returnUrl.replaceAll(
-                  RegExp(r'localhost(:\d+)?'),
-                  authority,
-                );
-
-                params = Map<String, dynamic>.from(params);
-                params['returnUrl'] = returnUrl;
-              } catch (e) {
-                // Error handled silently
-              }
-            }
-          }
-
-          if (kIsWeb) {
-            final Uri uri = Uri.parse(paymentUrl);
-            if (await canLaunchUrl(uri)) {
-              await launchUrl(uri, mode: LaunchMode.externalApplication);
-              _showWebPaymentStatusDialog(
-                orderId: orderId,
-                planId: planId,
-                onCheckStatus: verifyZaakpayPayment,
-              );
-            } else {
-              CustomSnackbar.show(
-                title: "Error",
-                message: "Could not open payment page",
-                isError: true,
-              );
-            }
-          } else {
-            final result = await Get.to(
-              () => PaymentWebViewPage(
-                paymentUrl: paymentUrl,
-                orderId: orderId,
-                params: params!,
-              ),
-            );
-
-            debugPrint("🏁 [ZAAKPAY WEBVIEW RESULT] $result for order $orderId");
-
-            // Always verify status with backend to ensure no false cancellations
-            await verifyZaakpayPayment(orderId, planId);
-          }
-        } else {
-          CustomSnackbar.show(
-            title: "Error",
-            message: "Invalid response from server",
-            isError: true,
-          );
-        }
-      } else {
-        CustomSnackbar.show(
-          title: "Error",
-          message: response?['message'] ?? "Something went wrong",
-          isError: true,
-        );
-      }
-    } catch (e) {
-      debugPrint("❌ [INITIATE ZAAKPAY EXCEPTION] $e");
-      String errorMsg = e.toString();
-      if (errorMsg.contains("already has an active subscription") ||
-          errorMsg.contains("already purchased")) {
-        CustomSnackbar.show(title: "Info", message: "Already Purchased");
-      } else {
-        CustomSnackbar.show(
-          title: "Payment Failed",
-          message: "Something went wrong",
-          isError: true,
-        );
-      }
-    } finally {
-      AppOpenAdHelper.suppressed = false;
-      isSubscribing.value = false;
-    }
-  }
-
-  /// 🔹 Helper to show full-screen verification loader for Zaakpay
-  void _showZaakpayVerificationDialog() {
-    if (Get.isDialogOpen != true) {
-      Get.dialog(
-        PopScope(
-          canPop: false,
-          child: Dialog(
-            backgroundColor: const Color(0xFF16161F),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const CircularProgressIndicator(color: Colors.pinkAccent),
-                  const SizedBox(height: 20),
-                  const Text(
-                    "Verifying Payment...",
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 17,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    "Confirming transaction with Zaakpay in real-time. Please do not close the app.",
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.7),
-                      fontSize: 13,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-        barrierDismissible: false,
-      );
-    }
-  }
-
-  void _closeZaakpayVerificationDialog() {
-    if (Get.isDialogOpen == true) {
-      Get.back();
-    }
-  }
-
-  /// 🔹 Verify Zaakpay Payment on Backend (with retry logic)
-  Future<void> verifyZaakpayPayment(String orderId, String planId) async {
-    debugPrint("🔍 [VERIFY ZAAKPAY] Starting verification for orderId: $orderId, planId: $planId");
-    isSubscribing.value = true;
-    _showZaakpayVerificationDialog();
-    final apiService = Get.find<BaseApiService>();
-
-    int maxAttempts = 5;
-    int delaySeconds = 2;
-    dynamic verifyResponse;
-    bool isSuccess = false;
-
-    for (int attempt = 1; attempt <= maxAttempts; attempt++) {
-      debugPrint("🔄 [VERIFY ZAAKPAY] Attempt $attempt/$maxAttempts for $orderId");
-      try {
-        verifyResponse = await apiService.getApi(
-          AppConstants.zaakpayStatus(orderId),
-        );
-        debugPrint("📥 [VERIFY ZAAKPAY RES] Attempt $attempt: $verifyResponse");
-
-        if (_isResponsePaymentSuccess(verifyResponse)) {
-          isSuccess = true;
-          break;
-        }
-      } catch (e) {
-        debugPrint("⚠️ [VERIFY ZAAKPAY ERR] Attempt $attempt: $e");
-        if (attempt == maxAttempts) {
-          verifyResponse = null;
-        }
-      }
-
-      if (attempt < maxAttempts) {
-        await Future.delayed(Duration(seconds: delaySeconds));
-      }
-    }
-
-    _closeZaakpayVerificationDialog();
-
-    // Refresh subscription status with retries if isSuccess is true
-    await fetchSubscriptionStatus(currentPlatform.value);
-    bool isSubActive = hasActiveSubscription;
-
-    if (isSuccess && !isSubActive) {
-      for (int subAttempt = 1; subAttempt <= 3; subAttempt++) {
-        await Future.delayed(const Duration(seconds: 1));
-        await fetchSubscriptionStatus(currentPlatform.value);
-        if (hasActiveSubscription) {
-          isSubActive = true;
-          break;
-        }
-      }
-    }
-
-    debugPrint("📊 [VERIFY ZAAKPAY SUMMARY] isSuccess=$isSuccess, hasActiveSubscription=$isSubActive");
-
-    try {
-      if (isSuccess) {
-        debugPrint("🎉 [VERIFY ZAAKPAY SUCCESS] Navigating to PaymentSuccessPage");
-        final plan = plans.isNotEmpty && selectedPlanIndex.value < plans.length
-            ? plans[selectedPlanIndex.value]
-            : null;
-        final num amount = plan?.price ?? (verifyResponse?['data']?['amount'] ?? 0);
-        final planName = plan?.name ?? "VIP Subscription";
-        final transactionId = verifyResponse?['data']?['transactionId'] ??
-            verifyResponse?['data']?['bankRefNo'] ??
-            verifyResponse?['data']?['pgTxnNo'] ??
-            verifyResponse?['transactionId']?.toString();
-
-        final String successMessage = verifyResponse?['message'] ??
-            verifyResponse?['data']?['message'] ??
-            verifyResponse?['data']?['responseDescription'] ??
-            verifyResponse?['data']?['responseMsg'] ??
-            "Payment verified successfully";
-
-        MetaEventService.instance.paymentComplete(
-          planId: planId,
-          amount: amount.toDouble(),
-          currency: 'INR',
-        );
-        FirebaseAnalyticsService.instance.paymentComplete(
-          planId: planId,
-          amount: amount.toDouble(),
-          currency: 'INR',
-        );
-
-        CustomSnackbar.show(
-          title: "Success",
-          message: successMessage,
-          isSuccess: true,
-        );
-
-        Get.off(
-          () => PaymentSuccessPage(
-            orderId: orderId,
-            amount: amount,
-            planName: planName,
-            paymentMode: "Zaakpay",
-            transactionId: transactionId,
-            message: successMessage,
-            timestamp: DateTime.now(),
-          ),
-        );
-      } else {
-        debugPrint("🛑 [VERIFY ZAAKPAY FAILED] Payment cancelled/failed");
-        CustomSnackbar.show(
-          title: "Payment Cancelled",
-          message:
-              verifyResponse?['message'] ??
-              "Payment was cancelled or could not be verified.",
-          isError: true,
-        );
-      }
-    } catch (e) {
-      debugPrint("❌ [VERIFY ZAAKPAY EXCEPTION] $e");
-      CustomSnackbar.show(
-        title: "Payment Failed",
-        message: "Something went wrong during verification",
-        isError: true,
-      );
-    } finally {
-      isSubscribing.value = false;
-    }
-  }
-
-  /// 🔹 Start HDFC Payment Process
-  Future<void> startHdfcPayment(String planId) async {
-    debugPrint("💳 [INITIATE HDFC] planId: $planId");
-    try {
-      AppOpenAdHelper.suppressed = true;
-      if (Get.isBottomSheetOpen == true) Get.back();
-
-      isSubscribing.value = true;
-      final apiService = Get.find<BaseApiService>();
-
-      String phone = _authController.userData.value?['phone'] ?? '';
-      phone = phone.replaceAll(RegExp(r'\D'), '');
-      if (phone.length > 10) {
-        phone = phone.substring(phone.length - 10);
-      }
-
-      Map<String, dynamic> body = {
-        "planId": planId,
-        "platform": currentPlatform.value,
-        "promoCode": isPromoApplied.value ? appliedPromoCode.value : "",
-        "phone": phone,
-        "email": _authController.userData.value?['email'] ?? '',
-        "name": _authController.userData.value?['name'] ?? '',
-        "clientId": "hdfcmaster",
-        "client_id": "hdfcmaster",
-        "payment_page_client_id": "hdfcmaster",
-      };
-
-      debugPrint("🚀 [INITIATE HDFC REQ] Body: $body");
-      final response = await apiService.postApi(
-        AppConstants.initiateHdfc,
-        body,
-      );
-      debugPrint("📥 [INITIATE HDFC RES] Response: $response");
-
-      if (response != null && response['success'] == true) {
-        final paymentUrl = response['paymentUrl'] as String?;
-        final orderId = response['orderId'] as String?;
-        var params = response['params'] as Map<String, dynamic>?;
-
-        if (paymentUrl != null && orderId != null) {
-          if (params != null && params.containsKey('returnUrl')) {
-            String returnUrl = params['returnUrl'] ?? '';
-            if (returnUrl.contains('localhost')) {
-              try {
-                final uri = Uri.parse(AppConstants.baseUrl);
-                final authority = uri.authority;
-                returnUrl = returnUrl.replaceAll(
-                  RegExp(r'localhost(:\d+)?'),
-                  authority,
-                );
-
-                params = Map<String, dynamic>.from(params);
-                params['returnUrl'] = returnUrl;
-              } catch (e) {
-                // Error handled silently
-              }
-            }
-          }
-
-          if (kIsWeb) {
-            final Uri uri = Uri.parse(paymentUrl);
-            if (await canLaunchUrl(uri)) {
-              await launchUrl(uri, mode: LaunchMode.externalApplication);
-              _showWebPaymentStatusDialog(
-                orderId: orderId,
-                planId: planId,
-                onCheckStatus: verifyHdfcPayment,
-              );
-            } else {
-              CustomSnackbar.show(
-                title: "Error",
-                message: "Could not open payment page",
-                isError: true,
-              );
-            }
-          } else {
-            final result = await Get.to(
-              () => PaymentWebViewPage(
-                paymentUrl: paymentUrl,
-                orderId: orderId,
-                params: params,
-              ),
-            );
-
-            debugPrint("🏁 [HDFC WEBVIEW RESULT] $result for order $orderId");
-
-            if (result == true) {
-              await verifyHdfcPayment(orderId, planId);
-            } else {
-              try {
-                await fetchSubscriptionStatus(currentPlatform.value);
-                if (hasActiveSubscription) {
-                  await verifyHdfcPayment(orderId, planId);
-                  return;
-                }
-              } catch (_) {}
-
-              debugPrint("🛑 [HDFC CANCELLED] Payment was cancelled or incomplete");
-              CustomSnackbar.show(
-                title: "Payment Cancelled",
-                message: "Payment was not completed",
-                isError: true,
-              );
-            }
-          }
-        } else {
-          CustomSnackbar.show(
-            title: "Error",
-            message: "Invalid response from server",
-            isError: true,
-          );
-        }
-      } else {
-        CustomSnackbar.show(
-          title: "Error",
-          message: response?['message'] ?? "Something went wrong",
-          isError: true,
-        );
-      }
-    } catch (e) {
-      debugPrint("❌ [INITIATE HDFC EXCEPTION] $e");
-      String errorMsg = e.toString();
-      if (errorMsg.contains("already has an active subscription") ||
-          errorMsg.contains("already purchased")) {
-        CustomSnackbar.show(title: "Info", message: "Already Purchased");
-      } else {
-        CustomSnackbar.show(
-          title: "Payment Failed",
-          message: "Something went wrong",
-          isError: true,
-        );
-      }
-    } finally {
-      AppOpenAdHelper.suppressed = false;
-      isSubscribing.value = false;
-    }
-  }
-
-  /// 🔹 Start SabPaisa Payment Process
-  Future<void> startSabPaisaPayment(String planId) async {
-    debugPrint("💳 [INITIATE SABPAISA] planId: $planId");
-    try {
-      AppOpenAdHelper.suppressed = true;
-      if (Get.isBottomSheetOpen == true) Get.back();
-
-      isSubscribing.value = true;
-      final apiService = Get.find<BaseApiService>();
-
-      String phone = _authController.userData.value?['phone'] ?? '';
-      phone = phone.replaceAll(RegExp(r'\D'), '');
-      if (phone.length > 10) {
-        phone = phone.substring(phone.length - 10);
-      }
-
-      Map<String, dynamic> body = {
-        "planId": planId,
-        "phone": phone,
-        "email": _authController.userData.value?['email'] ?? '',
-        "name": _authController.userData.value?['name'] ?? '',
-        "platform": currentPlatform.value,
-      };
-      if (isPromoApplied.value) {
-        body["promoCode"] = appliedPromoCode.value;
-      }
-
-      debugPrint("🚀 [INITIATE SABPAISA REQ] Body: $body");
-      final response = await apiService.postApi(
-        AppConstants.initiateSabPaisa,
-        body,
-      );
-      debugPrint("📥 [INITIATE SABPAISA RES] Response: $response");
-
-      if (response != null && response['success'] == true) {
-        final paymentUrl = (response['paymentUrl'] ?? response['checkoutUrl']) as String?;
-        final orderId = response['orderId'] as String?;
-        final params = response['params'] as Map<String, dynamic>?;
-
-        if (paymentUrl != null && orderId != null) {
-          if (kIsWeb) {
-            final Uri uri = Uri.parse(paymentUrl);
-            if (await canLaunchUrl(uri)) {
-              await launchUrl(uri, mode: LaunchMode.externalApplication);
-              _showWebPaymentStatusDialog(
-                orderId: orderId,
-                planId: planId,
-                onCheckStatus: verifySabPaisaPayment,
-              );
-            } else {
-              CustomSnackbar.show(
-                title: "Error",
-                message: "Could not open payment page",
-                isError: true,
-              );
-            }
-          } else {
-            final result = await Get.to(
-              () => PaymentWebViewPage(
-                paymentUrl: paymentUrl,
-                orderId: orderId,
-                params: params,
-              ),
-            );
-
-            debugPrint("🏁 [SABPAISA WEBVIEW RESULT] $result for order $orderId");
-
-            if (result == true) {
-              await verifySabPaisaPayment(orderId, planId);
-            } else {
-              try {
-                await fetchSubscriptionStatus(currentPlatform.value);
-                if (hasActiveSubscription) {
-                  await verifySabPaisaPayment(orderId, planId);
-                  return;
-                }
-              } catch (_) {}
-
-              debugPrint("🛑 [SABPAISA CANCELLED] Payment was cancelled or incomplete");
-              CustomSnackbar.show(
-                title: "Payment Cancelled",
-                message: "Payment was not completed",
-                isError: true,
-              );
-            }
-          }
-        } else {
-          CustomSnackbar.show(
-            title: "Error",
-            message: "Invalid response from server",
-            isError: true,
-          );
-        }
-      } else {
-        CustomSnackbar.show(
-          title: "Error",
-          message: response?['message'] ?? "Something went wrong",
-          isError: true,
-        );
-      }
-    } catch (e) {
-      debugPrint("❌ [INITIATE SABPAISA EXCEPTION] $e");
-      String errorMsg = e.toString();
-      if (errorMsg.contains("already has an active subscription") ||
-          errorMsg.contains("already purchased")) {
-        CustomSnackbar.show(title: "Info", message: "Already Purchased");
-      } else {
-        CustomSnackbar.show(
-          title: "Payment Failed",
-          message: "Something went wrong",
-          isError: true,
-        );
-      }
-    } finally {
-      AppOpenAdHelper.suppressed = false;
-      isSubscribing.value = false;
-    }
-  }
-
-  /// 🔹 Verify SabPaisa Payment on Backend (with retry logic)
-  Future<void> verifySabPaisaPayment(String orderId, String planId) async {
-    debugPrint("🔍 [VERIFY SABPAISA] Starting verification for orderId: $orderId, planId: $planId");
-    isSubscribing.value = true;
-    final apiService = Get.find<BaseApiService>();
-
-    int maxAttempts = 3;
-    int delaySeconds = 2;
-    dynamic verifyResponse;
-    bool isSuccess = false;
-
-    for (int attempt = 1; attempt <= maxAttempts; attempt++) {
-      debugPrint("🔄 [VERIFY SABPAISA] Attempt $attempt/$maxAttempts for $orderId");
-      try {
-        verifyResponse = await apiService.getApi(
-          AppConstants.sabPaisaStatus(orderId),
-        );
-        debugPrint("📥 [VERIFY SABPAISA RES] Attempt $attempt: $verifyResponse");
-
-        if (_isResponsePaymentSuccess(verifyResponse)) {
-          isSuccess = true;
-          break;
-        }
-      } catch (e) {
-        debugPrint("⚠️ [VERIFY SABPAISA ERR] Attempt $attempt: $e");
-        if (attempt == maxAttempts) {
-          verifyResponse = null;
-        }
-      }
-
-      if (attempt < maxAttempts) {
-        await Future.delayed(Duration(seconds: delaySeconds));
-      }
-    }
-
-    await fetchSubscriptionStatus(currentPlatform.value);
-    final bool isSubActive = hasActiveSubscription;
-    debugPrint("📊 [VERIFY SABPAISA SUMMARY] isSuccess=$isSuccess, hasActiveSubscription=$isSubActive");
-
-    try {
-      if (isSuccess && isSubActive) {
-        debugPrint("🎉 [VERIFY SABPAISA SUCCESS] Navigating to PaymentSuccessPage");
-        final plan = plans.isNotEmpty && selectedPlanIndex.value < plans.length
-            ? plans[selectedPlanIndex.value]
-            : null;
-        final num amount =
-            plan?.price ?? (verifyResponse?['data']?['amount'] ?? 0);
-        final planName = plan?.name ?? "VIP Subscription";
-        final transactionId = verifyResponse?['data']?['transactionId'] ??
-            verifyResponse?['data']?['bankRefNo'] ??
-            verifyResponse?['transactionId']?.toString();
-
-        MetaEventService.instance.paymentComplete(
-          planId: planId,
-          amount: amount.toDouble(),
-          currency: 'INR',
-        );
-        FirebaseAnalyticsService.instance.paymentComplete(
-          planId: planId,
-          amount: amount.toDouble(),
-          currency: 'INR',
-        );
-
-        Get.off(
-          () => PaymentSuccessPage(
-            orderId: orderId,
-            amount: amount,
-            planName: planName,
-            paymentMode: "SabPaisa",
-            transactionId: transactionId,
-            timestamp: DateTime.now(),
-          ),
-        );
-      } else {
-        debugPrint("🛑 [VERIFY SABPAISA FAILED] Showing Payment Cancelled/Failed message");
-        CustomSnackbar.show(
-          title: "Payment Cancelled",
-          message: verifyResponse?['message'] ??
-              "Payment was cancelled or could not be verified.",
-          isError: true,
-        );
-      }
-    } catch (e) {
-      debugPrint("❌ [VERIFY SABPAISA EXCEPTION] $e");
-      CustomSnackbar.show(
-        title: "Payment Failed",
-        message: "Something went wrong during verification",
-        isError: true,
-      );
-    } finally {
-      isSubscribing.value = false;
-    }
-  }
-
-  /// 🔹 Helper to show full-screen verification loader
-  void _showHdfcVerificationDialog() {
-    if (Get.isDialogOpen != true) {
-      Get.dialog(
-        PopScope(
-          canPop: false,
-          child: Dialog(
-            backgroundColor: const Color(0xFF16161F),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const CircularProgressIndicator(color: Colors.pinkAccent),
-                  const SizedBox(height: 20),
-                  const Text(
-                    "Verifying Payment...",
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 17,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    "Confirming transaction with HDFC Bank in real-time. Please do not close the app.",
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.7),
-                      fontSize: 13,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-        barrierDismissible: false,
-      );
-    }
-  }
-
-  void _closeHdfcVerificationDialog() {
-    if (Get.isDialogOpen == true) {
-      Get.back();
-    }
-  }
-
-  /// 🔹 Verify HDFC Payment on Backend (with retry logic)
-  Future<void> verifyHdfcPayment(String orderId, String planId) async {
-    debugPrint("🔍 [VERIFY HDFC] Starting verification for orderId: $orderId, planId: $planId");
-    isSubscribing.value = true;
-    _showHdfcVerificationDialog();
-    final apiService = Get.find<BaseApiService>();
-
-    int maxAttempts = 4;
-    int delaySeconds = 2;
-    dynamic verifyResponse;
-    bool isSuccess = false;
-
-    for (int attempt = 1; attempt <= maxAttempts; attempt++) {
-      debugPrint("🔄 [VERIFY HDFC] Attempt $attempt/$maxAttempts for $orderId");
-      try {
-        verifyResponse = await apiService.getApi(
-          AppConstants.hdfcStatus(orderId),
-        );
-        debugPrint("📥 [VERIFY HDFC RES] Attempt $attempt: $verifyResponse");
-
-        if (_isResponsePaymentSuccess(verifyResponse)) {
-          isSuccess = true;
-          break;
-        }
-      } catch (e) {
-        debugPrint("⚠️ [VERIFY HDFC ERR] Attempt $attempt: $e");
-        if (attempt == maxAttempts) {
-          verifyResponse = null;
-        }
-      }
-
-      if (attempt < maxAttempts) {
-        await Future.delayed(Duration(seconds: delaySeconds));
-      }
-    }
-
-    _closeHdfcVerificationDialog();
-
-    await fetchSubscriptionStatus(currentPlatform.value);
-    final bool isSubActive = hasActiveSubscription;
-    debugPrint("📊 [VERIFY HDFC SUMMARY] isSuccess=$isSuccess, hasActiveSubscription=$isSubActive");
-
-    try {
-      if (isSuccess && isSubActive) {
-        debugPrint("🎉 [VERIFY HDFC SUCCESS] Navigating to PaymentSuccessPage");
-        final plan = plans.isNotEmpty && selectedPlanIndex.value < plans.length
-            ? plans[selectedPlanIndex.value]
-            : null;
-        final num amount = plan?.price ?? (verifyResponse?['data']?['amount'] ?? 0);
-        final planName = plan?.name ?? "VIP Subscription";
-        final transactionId = verifyResponse?['data']?['transactionId'] ??
-            verifyResponse?['data']?['bankRefNo'] ??
-            verifyResponse?['transactionId']?.toString();
-
-        MetaEventService.instance.paymentComplete(
-          planId: planId,
-          amount: amount.toDouble(),
-          currency: 'INR',
-        );
-        FirebaseAnalyticsService.instance.paymentComplete(
-          planId: planId,
-          amount: amount.toDouble(),
-          currency: 'INR',
-        );
-
-        Get.off(
-          () => PaymentSuccessPage(
-            orderId: orderId,
-            amount: amount,
-            planName: planName,
-            paymentMode: "HDFC Bank (SmartGateway)",
-            transactionId: transactionId,
-            timestamp: DateTime.now(),
-          ),
-        );
-      } else {
-        debugPrint("🛑 [VERIFY HDFC FAILED] Showing Payment Cancelled/Failed message");
-        CustomSnackbar.show(
-          title: "Payment Cancelled",
-          message:
-              verifyResponse?['message'] ??
-              "Payment verification could not be confirmed.",
-          isError: true,
-        );
-      }
-    } catch (e) {
-      debugPrint("❌ [VERIFY HDFC EXCEPTION] $e");
-      CustomSnackbar.show(
-        title: "Payment Failed",
-        message: "Something went wrong during verification",
-        isError: true,
-      );
-    } finally {
-      isSubscribing.value = false;
-    }
-  }
-
-  List<Map<String, dynamic>> _getActiveOrderedGateways(
-      Map<String, dynamic> data) {
-    List<Map<String, dynamic>> activeList = [];
-
-    if (data['activeOrderedGateways'] is List &&
-        (data['activeOrderedGateways'] as List).isNotEmpty) {
-      for (var item in data['activeOrderedGateways']) {
-        if (item is Map) {
-          final map = Map<String, dynamic>.from(item);
-          if (map['enabled'] == true) activeList.add(map);
-        }
-      }
-    } else if (data['orderedGateways'] is List &&
-        (data['orderedGateways'] as List).isNotEmpty) {
-      for (var item in data['orderedGateways']) {
-        if (item is Map) {
-          final map = Map<String, dynamic>.from(item);
-          if (map['enabled'] == true) activeList.add(map);
-        }
-      }
-    } else if (data['gatewayOrder'] is List && data['gateways'] is Map) {
-      final gatewaysMap = data['gateways'] as Map;
-      for (var id in data['gatewayOrder']) {
-        final key = id.toString();
-        if (gatewaysMap.containsKey(key) && gatewaysMap[key] is Map) {
-          final map = Map<String, dynamic>.from(gatewaysMap[key]);
-          if (!map.containsKey('id')) map['id'] = key;
-          if (map['enabled'] == true) activeList.add(map);
-        }
-      }
-    } else {
-      final Map mapToIterate =
-          (data['gateways'] is Map) ? (data['gateways'] as Map) : data;
-      mapToIterate.forEach((key, val) {
-        if (val is Map) {
-          final map = Map<String, dynamic>.from(val);
-          if (!map.containsKey('id')) map['id'] = key.toString();
-          if (map['enabled'] == true) activeList.add(map);
-        }
-      });
-    }
-
-    activeList.sort((a, b) {
-      num pA = a['priority'] ?? a['index'] ?? 999;
-      num pB = b['priority'] ?? b['index'] ?? 999;
-      return pA.compareTo(pB);
-    });
-
-    return activeList;
-  }
-
-  /// 🔹 Selection Bottom Sheet for Payment Gateways
-  void _showGatewaySelectionBottomSheet(
-    String planId, {
-    required Map<String, dynamic> gatewayData,
-  }) {
-    final activeGateways = _getActiveOrderedGateways(gatewayData);
-
-    if (activeGateways.isEmpty) {
-      CustomSnackbar.show(
-        title: "Error",
-        message: "No active payment gateways available",
-        isError: true,
-      );
-      return;
-    }
-
-    Get.bottomSheet(
-      Container(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-        decoration: BoxDecoration(
-          color: const Color(0xFF0F0F15),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.5),
-              blurRadius: 20,
-              spreadRadius: 5,
-            ),
-          ],
-        ),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Center(
-                child: Container(
-                  margin: const EdgeInsets.only(bottom: 20),
-                  width: 40,
-                  height: 5,
-                  decoration: BoxDecoration(
-                    color: Colors.white24,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-              ),
-
-              const Text(
-                "Select Payment Method",
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                  letterSpacing: 0.5,
-                ),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                "Choose your preferred gateway to complete the purchase safely.",
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.white54, fontSize: 14),
-              ),
-              const SizedBox(height: 24),
-
-              ...activeGateways.map((gw) {
-                final id = (gw['id'] ?? '').toString().toLowerCase();
-                final customName = gw['name']?.toString();
-
-                final tile = _buildGatewayTileForId(id, customName, planId);
-                if (tile == null) return const SizedBox.shrink();
-
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 16),
-                  child: tile,
-                );
-              }),
-            ],
-          ),
-        ),
-      ),
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      barrierColor: Colors.black.withValues(alpha: 0.7),
-      enterBottomSheetDuration: const Duration(milliseconds: 300),
-      exitBottomSheetDuration: const Duration(milliseconds: 300),
-    );
-  }
-
-  Widget? _buildGatewayTileForId(
-    String id,
-    String? customName,
-    String planId,
-  ) {
-    switch (id) {
-      case 'razorpay':
-      case 'rzp':
-        return _buildGatewayTile(
-          name: customName ?? "Razorpay",
-          description: "UPI, Cards, Wallets & Net Banking",
-          icon: Icons.payment,
-          gradientColors: [Colors.blue, Colors.indigoAccent],
-          onTap: () {
-            Get.back();
-            startPayment(planId);
-          },
-        );
-      case 'hdfc':
-        return _buildGatewayTile(
-          name: customName ?? "HDFC Bank (SmartGateway)",
-          description: "Powered by HDFC SmartGateway",
-          icon: Icons.account_balance,
-          gradientColors: [Colors.blue[700]!, Colors.tealAccent],
-          onTap: () {
-            Get.back();
-            startHdfcPayment(planId);
-          },
-        );
-      case 'zaakpay':
-        return _buildGatewayTile(
-          name: customName ?? "Zaakpay",
-          description: "Cards, Net Banking, Wallets",
-          icon: Icons.security,
-          gradientColors: [Colors.deepPurple, Colors.purpleAccent],
-          onTap: () {
-            Get.back();
-            startZaakpayPayment(planId);
-          },
-        );
-      case 'sabpaisa':
-        return _buildGatewayTile(
-          name: customName ?? "SabPaisa",
-          description: "UPI, Cards, Net Banking",
-          icon: Icons.account_balance_wallet,
-          gradientColors: [Colors.orange, Colors.deepOrange],
-          onTap: () {
-            Get.back();
-            startSabPaisaPayment(planId);
-          },
-        );
-      default:
-        return null;
-    }
-  }
-
-  Widget _buildGatewayTile({
-    required String name,
-    required String description,
-    required IconData icon,
-    required List<Color> gradientColors,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: Ink(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.04),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: Colors.white10),
-        ),
-        child: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: gradientColors,
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                shape: BoxShape.circle,
-              ),
-              child: Icon(icon, color: Colors.white, size: 24),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    name,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    description,
-                    style: const TextStyle(color: Colors.white60, fontSize: 12),
-                  ),
-                ],
-              ),
-            ),
-            const Icon(
-              Icons.arrow_forward_ios,
-              color: Colors.white38,
-              size: 16,
-            ),
-          ],
-        ),
-      ),
-    );
+    await startPayment(planId);
   }
 
   Future<void> redeemVoucher(String code) async {
@@ -1746,9 +417,110 @@ class PremiumController extends GetxController {
     }
   }
 
+  /// 🍏 Restore In-App Purchases (Mandatory for Apple HIG)
+  Future<void> restorePurchases() async {
+    try {
+      isSubscribing.value = true;
+      debugPrint("🍏 [IAP RESTORE] Restoring purchases...");
+      await _inAppPurchase.restorePurchases();
+      CustomSnackbar.show(
+        title: "Restore Purchases",
+        message: "Checking for previous purchases...",
+        isSuccess: true,
+      );
+    } catch (e) {
+      debugPrint("❌ [IAP RESTORE ERROR] $e");
+      CustomSnackbar.show(
+        title: "Restore Failed",
+        message: e.toString(),
+        isError: true,
+      );
+    } finally {
+      isSubscribing.value = false;
+    }
+  }
+
+  void _handleIapPurchaseUpdates(List<PurchaseDetails> purchaseDetailsList) async {
+    for (var purchaseDetails in purchaseDetailsList) {
+      if (purchaseDetails.status == PurchaseStatus.pending) {
+        isSubscribing.value = true;
+        debugPrint("⏳ [IAP] Purchase pending...");
+      } else {
+        if (purchaseDetails.status == PurchaseStatus.error) {
+          isSubscribing.value = false;
+          debugPrint("❌ [IAP ERROR] ${purchaseDetails.error?.message}");
+          CustomSnackbar.show(
+            title: "Purchase Failed",
+            message: purchaseDetails.error?.message ?? "Something went wrong",
+            isError: true,
+          );
+        } else if (purchaseDetails.status == PurchaseStatus.purchased ||
+                   purchaseDetails.status == PurchaseStatus.restored) {
+          debugPrint("✅ [IAP SUCCESS] ${purchaseDetails.productID}");
+          await _verifyIapPurchase(purchaseDetails);
+        }
+
+        if (purchaseDetails.pendingCompletePurchase) {
+          await _inAppPurchase.completePurchase(purchaseDetails);
+        }
+      }
+    }
+  }
+
+  Future<void> _verifyIapPurchase(PurchaseDetails purchaseDetails) async {
+    try {
+      isSubscribing.value = true;
+      final apiService = Get.find<BaseApiService>();
+      
+      final String signedTransaction = purchaseDetails.verificationData.serverVerificationData;
+      debugPrint("🍎 [VERIFY APPLE IAP] Sending signedTransaction to server...");
+
+      final verifyResponse = await apiService.postApi(
+        AppConstants.verifyApplePayment,
+        {
+          "signedTransaction": signedTransaction,
+        },
+      );
+      debugPrint("📥 [VERIFY APPLE IAP RES] Response: $verifyResponse");
+
+      if (verifyResponse != null && verifyResponse['success'] == true) {
+        await fetchSubscriptionStatus(currentPlatform.value);
+        if (hasActiveSubscription) {
+          CustomSnackbar.show(
+            title: "Success",
+            message: verifyResponse['message'] ?? "Purchase verified successfully!",
+            isSuccess: true,
+          );
+        } else {
+          CustomSnackbar.show(
+            title: "Activation Failed",
+            message: "Subscription could not be activated on server",
+            isError: true,
+          );
+        }
+      } else {
+        CustomSnackbar.show(
+          title: "Verification Failed",
+          message: verifyResponse?['message'] ?? "Purchase verification failed",
+          isError: true,
+        );
+      }
+    } catch (e) {
+      debugPrint("❌ [VERIFY APPLE IAP EXCEPTION] $e");
+      CustomSnackbar.show(
+        title: "Error",
+        message: e.toString(),
+        isError: true,
+      );
+    } finally {
+      isSubscribing.value = false;
+      AppOpenAdHelper.suppressed = false;
+    }
+  }
+
   @override
   void onClose() {
-    _razorpay?.clear();
+    _iapSubscription?.cancel();
     super.onClose();
   }
 

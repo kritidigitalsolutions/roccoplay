@@ -1,5 +1,5 @@
 class AppConstants {
-  // static const String baseUrl = 'http://192.168.1.44:8000/api';
+  // static const String baseUrl = 'http://192.168.29.107:8000/api';
   static const String baseUrl = 'https://api.roccoplay.in/api';
 
   // Auth Endpoints
@@ -36,6 +36,7 @@ class AppConstants {
   /// payment
   static const String createOrder = '$baseUrl/payment/create-order';
   static const String verifyPayment = '$baseUrl/payment/verify';
+  static const String verifyApplePayment = '$baseUrl/payment/apple/verify';
   static const String paymentGateways = '$baseUrl/payment/gateways';
   static const String initiateZaakpay = '$baseUrl/payment/zaakpay/initiate';
   static String zaakpayStatus(String orderId) =>
@@ -70,4 +71,11 @@ class AppConstants {
 
   /// voucher
   static const String redeemVoucher = '$baseUrl/voucher/redeem';
+
+  /// reels
+  static const String getReels = '$baseUrl/reels';
+  static String reelView(String id) => '$baseUrl/reels/$id/view';
+  static String reelLike(String id) => '$baseUrl/reels/$id/like';
+  static String reelShare(String id) => '$baseUrl/reels/$id/share';
+  static String reelDetails(String id) => '$baseUrl/reels/$id';
 }

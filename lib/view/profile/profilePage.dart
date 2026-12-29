@@ -256,6 +256,12 @@ class ProfilePage extends StatelessWidget {
                         ),
                         _buildMenuItem(
                           context: context,
+                          icon: Icons.subscriptions_outlined,
+                          title: "Subscribe",
+                          onTap: () => AppRoutes.toGoPremium(),
+                        ),
+                        _buildMenuItem(
+                          context: context,
                           icon: Icons.bookmark_border,
                           title: "Watchlist",
                           route: AppRoutes.watchList,
@@ -398,14 +404,15 @@ class ProfilePage extends StatelessWidget {
     required BuildContext context,
     required IconData icon,
     required String title,
-    required String route,
+    String? route,
+    VoidCallback? onTap,
     bool showDivider = true,
   }) {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         InkWell(
-          onTap: () => Get.toNamed(route),
+          onTap: onTap ?? (route != null ? () => Get.toNamed(route) : null),
           borderRadius: BorderRadius.circular(14),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),

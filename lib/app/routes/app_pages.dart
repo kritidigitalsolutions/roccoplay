@@ -30,6 +30,8 @@ class AppPages {
   static final pages = [
     GetPage(name: AppRoutes.home, page: () => const MainHomePage()),
     GetPage(name: AppRoutes.search, page: () => const MainHomePage()),
+    GetPage(name: '/upcoming', page: () => const MainHomePage()),
+    GetPage(name: '/reels', page: () => const MainHomePage()),
     GetPage(
       name: AppRoutes.goPremium,
       page: () => kIsWeb ? const MainHomePage() : const GoPremiumPage(),

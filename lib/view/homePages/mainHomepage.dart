@@ -13,7 +13,8 @@ import '../../view_model/primium_controller/premium_controller.dart';
 import '../navbar/bottomNavbar.dart';
 import '../navbar/downloads.dart';
 import 'auto_slider.dart';
-import 'coming_soon.dart';
+import 'upcoming_page.dart';
+import '../reels/reels_page.dart';
 import '../../widgets/home_slider_section.dart';
 import '../search_pages/searchPage.dart';
 import 'top_10_list.dart';
@@ -45,7 +46,6 @@ class _MainHomePageState extends State<MainHomePage> {
     authController = Get.find<AuthController>();
     premiumController = Get.find<PremiumController>();
     
-    // ✅ Sync index with initial route
     WidgetsBinding.instance.addPostFrameCallback((_) {
       controller.updateIndexFromRoute();
     });
@@ -59,11 +59,6 @@ class _MainHomePageState extends State<MainHomePage> {
 
   bool _isRefreshing = false;
 
-  /// 🔄 Logo click handler:
-  /// - On Web: performWebReload()
-  /// - On Mobile:
-  ///   - If on another tab: switch to existing Home tab without route push or redundant API calls
-  ///   - If already on Home tab: smoothly scroll to top and trigger controlled refresh
   Future<void> _handleLogoClick() async {
     if (kIsWeb) {
       performWebReload();
@@ -72,13 +67,11 @@ class _MainHomePageState extends State<MainHomePage> {
 
     final bool wasAlreadyOnHome = controller.selectedIndex.value == 0;
 
-    // Switch to Home tab if currently on another bottom navigation tab
     if (!wasAlreadyOnHome) {
       controller.onItemTapped(0);
       return;
     }
 
-    // Smoothly scroll back to top if already on Home tab
     if (_scrollController.hasClients) {
       _scrollController.animateTo(
         0,
@@ -87,7 +80,6 @@ class _MainHomePageState extends State<MainHomePage> {
       );
     }
 
-    // Controlled refresh: prevent concurrent duplicate requests from rapid/repeated taps
     if (_isRefreshing) return;
     _isRefreshing = true;
 
@@ -126,117 +118,99 @@ class _MainHomePageState extends State<MainHomePage> {
 
       return Obx(
         () => PopScope(
-          canPop: controller.selectedIndex.value == 0, // Allow pop only if on Home tab
+          canPop: controller.selectedIndex.value == 0,
           onPopInvokedWithResult: (didPop, result) {
             if (didPop) return;
-
-            // If not on Home tab, go back to Home tab
             if (controller.selectedIndex.value != 0) {
               controller.onItemTapped(0);
             }
           },
           child: Scaffold(
-          backgroundColor: Colors.transparent,
-          body: Container(
-            decoration: isWeb
-                ? const BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Color(0xFF0F0F1A),
-                        AppColors.black,
+            backgroundColor: Colors.transparent,
+            body: Container(
+              decoration: isWeb
+                  ? const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Color(0xFF0F0F1A),
+                          AppColors.black,
+                        ],
+                      ),
+                    )
+                  : const BoxDecoration(color: AppColors.black),
+              child: Column(
+                children: [
+                  if (isWeb) _buildWebTopNavbar(controller, authController, notificationService),
+                  Expanded(
+                    child: Stack(
+                      children: [
+                        SafeArea(
+                          child: IndexedStack(
+                            index: controller.selectedIndex.value,
+                            children: [
+                              _buildHomeContent(
+                                context,
+                                controller,
+                                authController,
+                                contentController,
+                                premiumController,
+                                notificationService,
+                                isWeb,
+                              ),
+                              const UpcomingPage(),
+                              const ReelsPage(),
+                              const DownloadsPage(),
+                              ProfilePage(
+                                onLogout: () {
+                                  MetaEventService.instance.logout();
+                                  FirebaseAnalyticsService.instance.logout();
+                                  controller.logout();
+                                  authController.setLoginStatus(false);
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (!isWeb)
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            child: CustomBottomNavbar(
+                              selectedIndex: controller.selectedIndex.value,
+                              onItemTapped: (index) {
+                                if (index == 4 && !authController.isLoggedIn.value) {
+                                  Get.toNamed(AppRoutes.signIn);
+                                  return;
+                                }
+                                controller.onItemTapped(index);
+                              },
+                              isLoggedIn: authController.isLoggedIn.value,
+                            ),
+                          ),
                       ],
                     ),
-                  )
-                : const BoxDecoration(color: AppColors.black),
-            child: Column(
-              children: [
-              /// ✅ WEB TOP NAVBAR
-              if (isWeb) _buildWebTopNavbar(controller, authController, premiumController, notificationService),
-
-              Expanded(
-                child: Stack(
-                  children: [
-                    /// ✅ PAGE CONTENT
-                    SafeArea(
-                      child: Obx(
-                        () => IndexedStack(
-                          index: controller.selectedIndex.value,
-                          children: [
-                            _buildHomeContent(
-                              context,
-                              controller,
-                              authController,
-                              contentController,
-                              premiumController,
-                              notificationService,
-                              isWeb,
-                            ),
-                            const SearchPage(),
-                            const GoPremiumPage(),
-                            const DownloadsPage(),
-
-                            /// ✅ ONLY PROFILE HERE
-                            ProfilePage(
-                              onLogout: () {
-                                MetaEventService.instance.logout();
-                                FirebaseAnalyticsService.instance.logout();
-                                controller.logout();
-                                authController.setLoginStatus(false);
-                              },
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-
-                    /// ✅ BOTTOM NAVBAR (Mobile Only)
-                    if (!isWeb)
-                      Obx(() {
-                        int selectedIndex = controller.selectedIndex.value;
-                        bool isLoggedIn = authController.isLoggedIn.value;
-
-                        return Positioned(
-                          left: 0,
-                          right: 0,
-                          bottom: 0,
-                          child: CustomBottomNavbar(
-                            selectedIndex: selectedIndex,
-                            onItemTapped: (index) {
-                              /// 🔥 LOGIN GUARD
-                              if (index == 4 && !isLoggedIn) {
-                                Get.toNamed(AppRoutes.signIn);
-                                return;
-                              }
-
-                              controller.onItemTapped(index);
-                            },
-                            isLoggedIn: isLoggedIn,
-                          ),
-                        );
-                      }),
-                  ],
-                ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
-      )));
+      );
     });
   }
 
-  /// 🔹 WEB TOP NAVBAR
   Widget _buildWebTopNavbar(
     HomeController controller,
     AuthController authController,
-    PremiumController premiumController,
     NotificationService notificationService,
   ) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 15),
       decoration: BoxDecoration(
-        color: Colors.black.withOpacity(0.9), // Slightly more opaque since no blur
+        color: Colors.black.withOpacity(0.9),
         border: const Border(bottom: BorderSide(color: Colors.white10, width: 1)),
       ),
       child: Row(
@@ -249,11 +223,12 @@ class _MainHomePageState extends State<MainHomePage> {
             ),
           ),
           const Spacer(),
-          _webSearchIcon(controller),
+          IconButton(
+            onPressed: () => Get.to(() => const SearchPage()),
+            icon: const Icon(Icons.search, color: Colors.white, size: 28),
+          ),
           const SizedBox(width: 15),
           _notificationIcon(notificationService),
-          const SizedBox(width: 20),
-          _premiumButton(controller, premiumController),
           const SizedBox(width: 20),
           Obx(() {
             bool isLoggedIn = authController.isLoggedIn.value;
@@ -264,7 +239,7 @@ class _MainHomePageState extends State<MainHomePage> {
               ),
               onPressed: () {
                 if (isLoggedIn) {
-                  controller.selectedIndex.value = 4; // Profile
+                  controller.selectedIndex.value = 4;
                 } else {
                   Get.toNamed(AppRoutes.signIn);
                 }
@@ -276,21 +251,6 @@ class _MainHomePageState extends State<MainHomePage> {
     );
   }
 
-  Widget _webSearchIcon(HomeController controller) {
-    return Obx(() {
-      bool isSelected = controller.selectedIndex.value == 1;
-      return IconButton(
-        onPressed: () => controller.selectedIndex.value = 1,
-        icon: Icon(
-          Icons.search,
-          color: isSelected ? AppColors.buttonColor : Colors.white,
-          size: 28,
-        ),
-      );
-    });
-  }
-
-  /// 🔹 NOTIFICATION ICON
   Widget _notificationIcon(NotificationService notificationService) {
     return Obx(() {
       int unreadCount = notificationService.notifications
@@ -333,36 +293,6 @@ class _MainHomePageState extends State<MainHomePage> {
     });
   }
 
-  /// 🔹 PREMIUM BUTTON
-  Widget _premiumButton(
-    HomeController controller,
-    PremiumController premiumController,
-  ) {
-    return Obx(() {
-      final bool hasActive = premiumController.hasActiveSubscription;
-      return ElevatedButton(
-        onPressed: () => controller.onItemTapped(2),
-        style: ElevatedButton.styleFrom(
-          backgroundColor: hasActive ? Colors.green : AppColors.buttonColor,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-          ),
-          elevation: 0,
-        ),
-        child: Text(
-          hasActive ? "Premium Active" : "Subscribe Now",
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      );
-    });
-  }
-
-  /// 🔹 HOME CONTENT
   Widget _buildHomeContent(
     BuildContext context,
     HomeController controller,
@@ -375,7 +305,6 @@ class _MainHomePageState extends State<MainHomePage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        /// HEADER (Mobile Only)
         if (!isWeb)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -391,16 +320,17 @@ class _MainHomePageState extends State<MainHomePage> {
                 ),
                 Row(
                   children: [
+                    IconButton(
+                      onPressed: () => Get.to(() => const SearchPage()),
+                      icon: const Icon(Icons.search, color: Colors.white, size: 28),
+                    ),
+                    const SizedBox(width: 4),
                     _notificationIcon(notificationService),
-                    const SizedBox(width: 8),
-                    _premiumButton(controller, premiumController),
                   ],
                 ),
               ],
             ),
           ),
-
-        /// SCROLL
         Expanded(
           child: RefreshIndicator(
             onRefresh: () async {
@@ -424,7 +354,6 @@ class _MainHomePageState extends State<MainHomePage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const SizedBox(height: 10),
-
                   Obx(() {
                     if (contentController.isLoading.value &&
                         contentController.categories.isEmpty) {
@@ -438,13 +367,91 @@ class _MainHomePageState extends State<MainHomePage> {
                       );
                     }
 
-                    // Use precomputed category content map instead of filtering in build()
                     final catMap = contentController.categoryContentMap;
+                    final visibleCategories = contentController.categories
+                        .where((cat) => cat.slug != 'trending')
+                        .where((cat) {
+                          final items = catMap[cat.slug];
+                          return items != null && items.isNotEmpty;
+                        })
+                        .toList();
+
+                    bool nextIsHorizontal = false;
+                    final List<Widget> categoryWidgets = [];
+
+                    for (int i = 0; i < visibleCategories.length; i++) {
+                      final category = visibleCategories[i];
+                      final categoryContent = catMap[category.slug]!;
+
+                      final cleanSlug = category.slug
+                          .toLowerCase()
+                          .replaceAll(RegExp(r'[-_\s]'), '');
+                      final cleanName = category.name
+                          .toLowerCase()
+                          .replaceAll(RegExp(r'[-_\s]'), '');
+                      final isTop10 = cleanSlug == 'top10' ||
+                          cleanName == 'top10' ||
+                          category.layout == 'top10';
+
+                      final bool isHorizontal;
+                      if (isTop10) {
+                        isHorizontal = true;
+                        nextIsHorizontal = false;
+                      } else {
+                        isHorizontal = nextIsHorizontal;
+                        nextIsHorizontal = !nextIsHorizontal;
+                      }
+
+                      Widget categoryWidget;
+                      if (isTop10) {
+                        categoryWidget = RepaintBoundary(
+                          child: Column(
+                            children: [
+                              Top10List(
+                                title: category.name.isNotEmpty
+                                    ? category.name
+                                    : "Top 10",
+                                content: categoryContent,
+                                isSignedIn: authController.isLoggedIn.value,
+                                isHorizontal: isHorizontal,
+                              ),
+                              const SizedBox(height: 20),
+                            ],
+                          ),
+                        );
+                      } else {
+                        categoryWidget = RepaintBoundary(
+                          child: Column(
+                            children: [
+                              HomeSliderSection(
+                                title: category.name,
+                                content: categoryContent,
+                                isSignedIn: authController.isLoggedIn.value,
+                                isHorizontal: isHorizontal,
+                              ),
+                              const SizedBox(height: 20),
+                            ],
+                          ),
+                        );
+                      }
+
+                      categoryWidgets.add(categoryWidget);
+
+                      if ((i + 1) % 2 == 0) {
+                        categoryWidgets.add(
+                          Center(
+                            child: BannerAdWidget(
+                              key: ValueKey('home_category_ad_$i'),
+                            ),
+                          ),
+                        );
+                        categoryWidgets.add(const SizedBox(height: 20));
+                      }
+                    }
 
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        /// 1. 🔥 TOP SLIDER (Trending)
                         if (contentController.trendingContent.isNotEmpty)
                           RepaintBoundary(
                             child: Column(
@@ -457,116 +464,12 @@ class _MainHomePageState extends State<MainHomePage> {
                               ],
                             ),
                           ),
-
-                        /// 2. 🔹 OTHER CATEGORIES (Strictly alternating vertical & horizontal layouts)
-                        ...() {
-                          final visibleCategories = contentController.categories
-                              .where((cat) => cat.slug != 'trending')
-                              .where((cat) {
-                                final items = catMap[cat.slug];
-                                return items != null && items.isNotEmpty;
-                              })
-                              .toList();
-
-                          bool nextIsHorizontal = false; // Alternates: 1st vertical, 2nd horizontal, 3rd vertical...
-                          final List<Widget> categoryWidgets = [];
-
-                          for (int i = 0; i < visibleCategories.length; i++) {
-                            final category = visibleCategories[i];
-                            final categoryContent = catMap[category.slug]!;
-
-                            // Dynamic detection of Top 10 category
-                            final cleanSlug = category.slug
-                                .toLowerCase()
-                                .replaceAll(RegExp(r'[-_\s]'), '');
-                            final cleanName = category.name
-                                .toLowerCase()
-                                .replaceAll(RegExp(r'[-_\s]'), '');
-                            final isTop10 = cleanSlug == 'top10' ||
-                                cleanName == 'top10' ||
-                                category.layout == 'top10';
-
-                            // Dynamically alternate layout
-                            final bool isHorizontal;
-                            if (isTop10) {
-                              // Top 10 is always Horizontal Cards with Big Digits
-                              isHorizontal = true;
-                              nextIsHorizontal = false; // Next alternates to Vertical
-                            } else {
-                              isHorizontal = nextIsHorizontal;
-                              nextIsHorizontal = !nextIsHorizontal;
-                            }
-
-                            Widget categoryWidget;
-                            if (isTop10) {
-                              categoryWidget = RepaintBoundary(
-                                child: Column(
-                                  children: [
-                                    Top10List(
-                                      title: category.name.isNotEmpty
-                                          ? category.name
-                                          : "Top 10",
-                                      content: categoryContent,
-                                      isSignedIn:
-                                          authController.isLoggedIn.value,
-                                      isHorizontal: isHorizontal,
-                                    ),
-                                    const SizedBox(height: 20),
-                                  ],
-                                ),
-                              );
-                            } else {
-                              categoryWidget = RepaintBoundary(
-                                child: Column(
-                                  children: [
-                                    HomeSliderSection(
-                                      title: category.name,
-                                      content: categoryContent,
-                                      isSignedIn:
-                                          authController.isLoggedIn.value,
-                                      isHorizontal: isHorizontal,
-                                    ),
-                                    const SizedBox(height: 20),
-                                  ],
-                                ),
-                              );
-                            }
-
-                            categoryWidgets.add(categoryWidget);
-
-                            // 🔥 Har 2 categories ke baad ek Banner Ad
-                            if ((i + 1) % 2 == 0) {
-                              categoryWidgets.add(
-                                Center(
-                                  child: BannerAdWidget(
-                                    key: ValueKey('home_category_ad_$i'),
-                                  ),
-                                ),
-                              );
-                              categoryWidgets.add(const SizedBox(height: 20));
-                            }
-                          }
-
-                          return categoryWidgets;
-                        }(),
-
-                        /// 3. 🔹 COMING SOON (uses precomputed list)
-                        if (contentController.comingSoonContent.isNotEmpty) ...[
-                          ComingSoonSection(
-                            content: contentController.comingSoonContent,
-                            isSignedIn: authController.isLoggedIn.value,
-                          ),
-                          const SizedBox(height: 20),
-                        ],
+                        ...categoryWidgets,
                       ],
                     );
                   }),
-
                   const SizedBox(height: 12),
-
-                  /// 🔹 COMPANY INFO & STORE LINKS (Footer)
                   _buildFooter(controller),
-
                   SizedBox(
                     height: isWeb
                         ? 40
@@ -581,7 +484,6 @@ class _MainHomePageState extends State<MainHomePage> {
     );
   }
 
-  /// 🔹 COMPANY INFO & STORE LINKS (Footer)
   Widget _buildFooter(HomeController controller) {
     return Obx(() {
       final info = controller.companyInfo.value;
@@ -601,17 +503,17 @@ class _MainHomePageState extends State<MainHomePage> {
           .where((e) => e != null && e.toString().trim().isNotEmpty)
           .join(", ");
 
-      final playStoreUrl = (info != null &&
-              info['playStoreUrl'] != null &&
-              info['playStoreUrl'].toString().isNotEmpty)
-          ? info['playStoreUrl']
-          : 'https://play.google.com/store/apps/details?id=com.roccoplay';
+      // final playStoreUrl = (info != null &&
+      //         info['playStoreUrl'] != null &&
+      //         info['playStoreUrl'].toString().isNotEmpty)
+      //     ? info['playStoreUrl']
+      //     : 'https://play.google.com/store/apps/details?id=com.roccoplay';
 
-      final appStoreUrl = (info != null &&
-              info['appStoreUrl'] != null &&
-              info['appStoreUrl'].toString().isNotEmpty)
-          ? info['appStoreUrl']
-          : 'https://apps.apple.com';
+      // final appStoreUrl = (info != null &&
+      //         info['appStoreUrl'] != null &&
+      //         info['appStoreUrl'].toString().isNotEmpty)
+      //     ? info['appStoreUrl']
+      //     : 'https://apps.apple.com';
 
       return Container(
         width: double.infinity,
@@ -648,185 +550,115 @@ class _MainHomePageState extends State<MainHomePage> {
                 fontWeight: FontWeight.bold,
               ),
             ),
-
+            const SizedBox(height: 6),
             if (address.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              const Text(
-                "Office Address",
-                style: TextStyle(
-                  color: AppColors.buttonColor,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 4),
               Text(
                 address,
                 textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: Colors.white.withOpacity(0.6),
+                style: const TextStyle(
+                  color: Colors.white54,
                   fontSize: 12,
-                  height: 1.4,
-                ),
-              ),
-            ],
-
-            if (kIsWeb) ...[
-              const SizedBox(height: 25),
-
-              /// 🔹 ALL POLICIES
-              const Text(
-                "Quick Links & Legal Policies",
-                style: TextStyle(
-                  color: AppColors.white,
-                  fontSize: 14,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 10),
-              Wrap(
-                alignment: WrapAlignment.center,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  TextButton(
-                    onPressed: () => Get.toNamed(AppRoutes.privacyPolicy),
-                    child: const Text(
-                      "Privacy Policy",
-                      style: TextStyle(color: Colors.lightBlueAccent, fontSize: 13),
-                    ),
-                  ),
-                  const Text("|", style: TextStyle(color: Colors.white24)),
-                  TextButton(
-                    onPressed: () => Get.toNamed(AppRoutes.termsAndConditions),
-                    child: const Text(
-                      "Terms & Conditions",
-                      style: TextStyle(color: Colors.lightBlueAccent, fontSize: 13),
-                    ),
-                  ),
-                  const Text("|", style: TextStyle(color: Colors.white24)),
-                  TextButton(
-                    onPressed: () => Get.toNamed(AppRoutes.refundPolicy),
-                    child: const Text(
-                      "Refund Policy",
-                      style: TextStyle(color: Colors.lightBlueAccent, fontSize: 13),
-                    ),
-                  ),
-                  const Text("|", style: TextStyle(color: Colors.white24)),
-                  TextButton(
-                    onPressed: () => Get.toNamed(AppRoutes.help),
-                    child: const Text(
-                      "Help & Support",
-                      style: TextStyle(color: Colors.lightBlueAccent, fontSize: 13),
-                    ),
-                  ),
-                ],
-              ),
-
-              const SizedBox(height: 25),
-
-              /// 🔹 APP STORE & PLAY STORE LINKS
-              const Text(
-                "Download Rocco Play App",
-                style: TextStyle(
-                  color: AppColors.white,
-                  fontSize: 14,
-                  fontWeight: FontWeight.bold,
                 ),
               ),
               const SizedBox(height: 12),
-              Wrap(
-                alignment: WrapAlignment.center,
-                spacing: 15,
-                runSpacing: 10,
-                children: [
-                  /// Google Play Store Button
-                  OutlinedButton.icon(
-                    onPressed: () => _launchStoreUrl(playStoreUrl),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white,
-                      side: const BorderSide(color: Colors.white38),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 12,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                    ),
-                    icon: const Icon(Icons.android, color: Colors.greenAccent, size: 22),
-                    label: const Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          "GET IT ON",
-                          style: TextStyle(fontSize: 9, color: Colors.white60),
-                        ),
-                        Text(
-                          "Google Play",
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  /// Apple App Store Button
-                  OutlinedButton.icon(
-                    onPressed: () => _launchStoreUrl(appStoreUrl),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white,
-                      side: const BorderSide(color: Colors.white38),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 12,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                    ),
-                    icon: const Icon(Icons.apple, color: Colors.white, size: 24),
-                    label: const Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          "Download on the",
-                          style: TextStyle(fontSize: 9, color: Colors.white60),
-                        ),
-                        Text(
-                          "App Store",
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
             ],
-
-            const SizedBox(height: 14),
-
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
+            // Wrap(
+            //   alignment: WrapAlignment.center,
+            //   spacing: 12,
+            //   runSpacing: 8,
+            //   children: [
+            //     if (playStoreUrl.isNotEmpty)
+            //       GestureDetector(
+            //         onTap: () => _launchStoreUrl(playStoreUrl),
+            //         child: Image.asset(
+            //           'assets/images/google_play.png',
+            //           height: 38,
+            //           errorBuilder: (_, __, ___) => Container(
+            //             padding: const EdgeInsets.symmetric(
+            //                 horizontal: 12, vertical: 8),
+            //             decoration: BoxDecoration(
+            //               color: Colors.white10,
+            //               borderRadius: BorderRadius.circular(6),
+            //             ),
+            //             child: const Text("Get it on Google Play",
+            //                 style: TextStyle(color: Colors.white, fontSize: 11)),
+            //           ),
+            //         ),
+            //       ),
+            //     if (appStoreUrl.isNotEmpty)
+            //       GestureDetector(
+            //         onTap: () => _launchStoreUrl(appStoreUrl),
+            //         child: Image.asset(
+            //           'assets/images/app_store.png',
+            //           height: 38,
+            //           errorBuilder: (_, __, ___) => Container(
+            //             padding: const EdgeInsets.symmetric(
+            //                 horizontal: 12, vertical: 8),
+            //             decoration: BoxDecoration(
+            //               color: Colors.white10,
+            //               borderRadius: BorderRadius.circular(6),
+            //             ),
+            //             child: const Text("Download on App Store",
+            //                 style: TextStyle(color: Colors.white, fontSize: 11)),
+            //           ),
+            //         ),
+            //       ),
+            //   ],
+            // ),
+            // const SizedBox(height: 14),
+            Wrap(
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 2,
+              runSpacing: 4,
               children: [
-                Text(
-                  "© ${DateTime.now().year} Rocco Play. All rights reserved.",
-                  style: TextStyle(
-                    color: Colors.white.withOpacity(0.35),
-                    fontSize: 11,
+                TextButton(
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: () => Get.toNamed(AppRoutes.privacyPolicy),
+                  child: const Text(
+                    "Privacy Policy",
+                    style: TextStyle(color: Colors.white70, fontSize: 12),
+                  ),
+                ),
+                const Text("•", style: TextStyle(color: Colors.white38, fontSize: 12)),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: () => Get.toNamed(AppRoutes.termsAndConditions),
+                  child: const Text(
+                    "Terms & Conditions",
+                    style: TextStyle(color: Colors.white70, fontSize: 12),
+                  ),
+                ),
+                const Text("•", style: TextStyle(color: Colors.white38, fontSize: 12)),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: () => Get.toNamed(AppRoutes.refundPolicy),
+                  child: const Text(
+                    "Refund Policy",
+                    style: TextStyle(color: Colors.white70, fontSize: 12),
                   ),
                 ),
               ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              "© ${DateTime.now().year} Rocco Play. All rights reserved.",
+              style: const TextStyle(
+                color: Colors.white38,
+                fontSize: 11,
+              ),
             ),
           ],
         ),

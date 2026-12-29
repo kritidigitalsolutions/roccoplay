@@ -39,15 +39,28 @@ class GoPremiumPage extends StatelessWidget {
                     children: [
                       const SizedBox(height: 4),
 
-                      /// 🔹 TOP COMPACT HEADER (Consistent with Search Screen)
+                      /// 🔹 TOP COMPACT HEADER
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
+                                if (Navigator.of(context).canPop())
+                                  IconButton(
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(),
+                                    icon: const Icon(
+                                      Icons.arrow_back_ios_new_rounded,
+                                      color: AppColors.white,
+                                      size: 20,
+                                    ),
+                                    onPressed: () => Navigator.of(context).pop(),
+                                    tooltip: 'Back',
+                                  ),
+                                if (Navigator.of(context).canPop())
+                                  const SizedBox(width: 12),
                                 RichText(
                                   text: const TextSpan(
                                     children: [
@@ -72,16 +85,6 @@ class GoPremiumPage extends StatelessWidget {
                                     ],
                                   ),
                                 ),
-                                if (Navigator.of(context).canPop())
-                                  IconButton(
-                                    icon: const Icon(
-                                      Icons.arrow_back_ios_new_rounded,
-                                      color: AppColors.white,
-                                      size: 20,
-                                    ),
-                                    onPressed: () => Navigator.of(context).pop(),
-                                    tooltip: 'Back',
-                                  ),
                               ],
                             ),
                             const SizedBox(height: 6),
@@ -142,7 +145,7 @@ class GoPremiumPage extends StatelessWidget {
                                       return ExpandablePlanCard(
                                         key: ValueKey('plan_$planKey'),
                                         title: plan.name,
-                                        price: "₹${plan.price}",
+                                        price: "₹${plan.price.toStringAsFixed(0)}",
                                         duration: "/ ${plan.duration} Days",
                                         features: plan.features,
                                         isHighlighted: isSelected,
@@ -158,7 +161,7 @@ class GoPremiumPage extends StatelessWidget {
 
                               const SizedBox(height: 10),
 
-                              /// 🔹 Native Ad Container (Positioned naturally after plan cards in document flow)
+                              /// 🔹 Native Ad Container
                               NativeAdWidget(
                                 adType: TemplateType.small,
                                 constraints: BoxConstraints(
@@ -175,16 +178,9 @@ class GoPremiumPage extends StatelessWidget {
                         ),
                       ),
 
-                      /// 🔴 Sign In / Purchase / Already Purchased Button
+                      /// 🍏 Apple HIG Compliant Subscription Button
                       Padding(
-                        padding: EdgeInsets.fromLTRB(
-                          15.0,
-                          10.0,
-                          15.0,
-                          (Navigator.of(context).canPop() || isWeb || kIsWeb)
-                              ? 15.0
-                              : 95.0,
-                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 15.0, vertical: 10.0),
                         child: SizedBox(
                           width: double.infinity,
                           height: 50,
@@ -197,14 +193,22 @@ class GoPremiumPage extends StatelessWidget {
                               );
                             }
 
-                            final bool hasActive =
-                                controller.hasActiveSubscription;
+                            final bool hasActive = controller.hasActiveSubscription;
+                            final bool isIOS = defaultTargetPlatform == TargetPlatform.iOS;
 
                             return ElevatedButton(
                               style: ElevatedButton.styleFrom(
-                                backgroundColor: hasActive
-                                    ? Colors.grey
-                                    : AppColors.buttonColor,
+                                backgroundColor: isIOS
+                                    ? (hasActive ? Colors.grey[300] : Colors.white)
+                                    : (hasActive ? Colors.grey : AppColors.buttonColor),
+                                foregroundColor: isIOS ? Colors.black : Colors.white,
+                                elevation: isIOS ? 2 : 0,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  side: isIOS
+                                      ? const BorderSide(color: Colors.black12, width: 1.0)
+                                      : BorderSide.none,
+                                ),
                               ),
                               onPressed: () {
                                 if (!controller.isUserLoggedIn.value) {
@@ -227,88 +231,79 @@ class GoPremiumPage extends StatelessWidget {
                                   }
                                 }
                               },
-                              child: Text(
-                                hasActive
-                                    ? "Already Purchased"
-                                    : (controller.isUserLoggedIn.value
-                                          ? "Continue with ${controller.selectedPrice.value}"
-                                          : "Sign In"),
-                                style: const TextStyle(
-                                  color: AppColors.white,
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.bold,
-                                ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  if (isIOS && !hasActive && controller.isUserLoggedIn.value) ...[
+                                    const Icon(Icons.apple, size: 24, color: Colors.black),
+                                    const SizedBox(width: 8),
+                                  ],
+                                  Text(
+                                    hasActive
+                                        ? "Already Purchased"
+                                        : (controller.isUserLoggedIn.value
+                                              ? (isIOS
+                                                    ? "Subscribe with Apple Pay"
+                                                    : "Continue with ${controller.selectedPrice.value}")
+                                              : "Sign In"),
+                                    style: TextStyle(
+                                      color: isIOS ? Colors.black : Colors.white,
+                                      fontSize: isIOS ? 17 : 20,
+                                      fontWeight: isIOS ? FontWeight.w600 : FontWeight.bold,
+                                    ),
+                                  ),
+                                ],
                               ),
                             );
                           }),
                         ),
                       ),
 
-                      /// 🔹 Bottom 50%-50% (Mobile Only)
-                      // if (!isWeb)
-                      //   Row(
-                      //     children: [
-                      //       Expanded(
-                      //         child: GestureDetector(
-                      //           onTap: () {
-                      //             if (controller.isUserLoggedIn.value) {
-                      //               Get.dialog(const ApplyPromoPopup());
-                      //             } else {
-                      //               _showSignInPopup();
-                      //             }
-                      //           },
-                      //           child: Container(
-                      //             padding: const EdgeInsets.symmetric(
-                      //               vertical: 15,
-                      //             ),
-                      //             alignment: Alignment.center,
-                      //             decoration: const BoxDecoration(
-                      //               border: Border(
-                      //                 top: BorderSide(
-                      //                   color: AppColors.borderColor,
-                      //                 ),
-                      //                 right: BorderSide(
-                      //                   color: AppColors.borderColor,
-                      //                 ),
-                      //               ),
-                      //             ),
-                      //             child: const Text(
-                      //               "Apply Promo Code",
-                      //               style: TextStyle(color: AppColors.white),
-                      //             ),
-                      //           ),
-                      //         ),
-                      //       ),
-                      //       Expanded(
-                      //         child: GestureDetector(
-                      //           onTap: () {
-                      //             if (controller.isUserLoggedIn.value) {
-                      //               Get.toNamed(AppRoutes.redeemVoucher);
-                      //             } else {
-                      //               _showSignInPopup();
-                      //             }
-                      //           },
-                      //           child: Container(
-                      //             padding: const EdgeInsets.symmetric(
-                      //               vertical: 15,
-                      //             ),
-                      //             alignment: Alignment.center,
-                      //             decoration: const BoxDecoration(
-                      //               border: Border(
-                      //                 top: BorderSide(
-                      //                   color: AppColors.borderColor,
-                      //                 ),
-                      //               ),
-                      //             ),
-                      //             child: const Text(
-                      //               "Apply Prepaid Pin",
-                      //               style: TextStyle(color: AppColors.white),
-                      //             ),
-                      //           ),
-                      //         ),
-                      //       ),
-                      //     ],
-                      //   ),
+                      /// 🍏 Mandatory Apple Paywall Footer Links (Restore Purchases, Terms of Use, Privacy Policy)
+                      if (defaultTargetPlatform == TargetPlatform.iOS)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(15, 0, 15, 20),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [
+                              GestureDetector(
+                                onTap: () => controller.restorePurchases(),
+                                child: const Text(
+                                  "Restore Purchases",
+                                  style: TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 12,
+                                    decoration: TextDecoration.underline,
+                                  ),
+                                ),
+                              ),
+                              const Text("•", style: TextStyle(color: Colors.white38, fontSize: 12)),
+                              GestureDetector(
+                                onTap: () => Get.toNamed(AppRoutes.termsAndConditions),
+                                child: const Text(
+                                  "Terms of Use",
+                                  style: TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 12,
+                                    decoration: TextDecoration.underline,
+                                  ),
+                                ),
+                              ),
+                              const Text("•", style: TextStyle(color: Colors.white38, fontSize: 12)),
+                              GestureDetector(
+                                onTap: () => Get.toNamed(AppRoutes.privacyPolicy),
+                                child: const Text(
+                                  "Privacy Policy",
+                                  style: TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 12,
+                                    decoration: TextDecoration.underline,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                     ],
                   );
                 }),
@@ -319,43 +314,4 @@ class GoPremiumPage extends StatelessWidget {
       ),
     );
   }
-
-  /// 🔹 Sign In Required Popup
-  // void _showSignInPopup() {
-  //   Get.dialog(
-  //     AlertDialog(
-  //       backgroundColor: Colors.black,
-  //       title: const Text(
-  //         "Sign In Required",
-  //         style: TextStyle(color: AppColors.white),
-  //       ),
-  //       content: const Text(
-  //         "Please sign in to complete the payment.",
-  //         style: TextStyle(color: AppColors.white),
-  //       ),
-  //       actions: [
-  //         TextButton(
-  //           onPressed: () => Get.back(),
-  //           child: const Text(
-  //             "Cancel",
-  //             style: TextStyle(color: AppColors.grey),
-  //           ),
-  //         ),
-  //         ElevatedButton(
-  //           style: ElevatedButton.styleFrom(
-  //             backgroundColor: AppColors.buttonColor,
-  //           ),
-  //           onPressed: () {
-  //             Get.back();
-  //             Get.toNamed(AppRoutes.signIn);
-  //           },
-  //           child: const Text(
-  //             "Sign In",
-  //             style: TextStyle(color: AppColors.white),
-  //           ),
-  //         ),
-  //       ],
-  //     ),
-  //   );
-  // }
 }
